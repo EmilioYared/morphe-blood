@@ -200,6 +200,22 @@ function draw() {
       }
     }
   }
+  // every concept: a crisp core at the centre of its light, ringed in the ground colour so it stands off the lines
+  for (let i = 0; i < n; i++) {
+    if (!visible(i) || i === sel) continue;
+    const [x, y] = toScreen(i);
+    if (x < -10 || x > w + 10 || y < -10 || y > h + 10) continue;
+    let c = hub(i) > 0.55 ? C.ink : C.ink2, alpha = 1;
+    if (lit) { if (below[i]) c = C.cyan; else if (above[i]) c = C.yellow; else alpha = 0.35; }
+    else if (tab === "cycles") { if (cyc(i)) c = C.red; else alpha = 0.35; }
+    else if (tab === "known") { if (nodes[i].known) c = C.green; else alpha = 0.35; }
+    const r = (lit && (below[i] || above[i])) || hub(i) > 0.55 ? 3.2 : 2.4;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = C.bg; ctx.beginPath(); ctx.arc(x, y, r + 1.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    if (i === hover) { ctx.strokeStyle = C.ink; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
   // words: white for what matters, grey for the rest; colour only for meaning
   const placed = [], todo = [];
   for (let i = 0; i < n; i++) {
