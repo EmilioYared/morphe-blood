@@ -1,0 +1,118 @@
+namespace web
+
+// One concept's page (2026-12-27): /api/concept/{id} gives what the tree view does not carry: its lesson's text (the
+// unit of the stand-in or lesson it is anchored to, from the library's book.md), its facets with their definitions,
+// the units that rest on it, and its reference's text (through the Blood readers, blood/neutral, and their cache).
+
+fn lines_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() {
+        out.push(l.trim_end().clone())
+    }
+    out
+}
+
+// The unit's id without a sub-part ("025-01.9624" -> "025-01").
+fn unit_id(part: str) -> str {
+    let dot = part.find(".") ?? part.len()
+    part[0..dot].clone()
+}
+
+// {book, title, text}: the first anchor that is a lesson or a stand-in, read from its book.
+fn lesson(n: std.json.Value) -> std.json.Value needs { std.sys.Fs } {
+    if n.get_view("anchors") is .Some(xs) {
+        for i in 0..xs.len() {
+            if xs.at_view(i) is .Some(av) {
+                let a = av.to_owned()
+                let kind = str_of(a, "kind")
+                let part = str_of(a, "part")
+                if (kind != "lesson" && kind != "standin") || part.is_empty() {
+                    continue
+                }
+                let dir = "${ROOT}/library/${str_of(a, "shelf")}/${str_of(a, "book")}"
+                let pt: Option<str> = try std.sys.Fs.read_text("${dir}/partition.json")
+                let bt: Option<str> = try std.sys.Fs.read_text("${dir}/book.md")
+                let (.Some(ptext), .Some(btext)) = (pt, bt) else { continue }
+                let pv: Option<std.json.Value> = try std.json.Value.parse(ptext)
+                let .Some(p) = pv else { continue }
+                let want = unit_id(part)
+                let units = get(p, "units")
+                for u in 0..units.len() {
+                    if units.at_view(u) is .Some(uv) {
+                        let unit = uv.to_owned()
+                        if str_of(unit, "id") == want {
+                            let lines = lines_of(btext)
+                            let from = if unit.get_view("start_line") is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+                            let to = if unit.get_view("end_line") is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+                            let keep: Vec<str> = []
+                            for k in from..std.num.min(to + 1, lines.len()) {
+                                // the converter's own markers are not the lesson
+                                if !lines[k].trim_start().starts_with("<!-- ke:") {
+                                    keep.push(lines[k].clone())
+                                }
+                            }
+                            return object(["book", "title", "kind", "text"], [text(str_of(a, "book")), text(str_of(unit, "title")), text(kind), text(std.text.join(keep, "\n").trim().clone())])
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std.json.Value.Null
+}
+
+// The reference's text, through neutral.exe --fetch (cached pages answer at once).
+fn reference_text(n: std.json.Value) -> str needs { std.sys.Process } {
+    let r = get(n, "ref")
+    if !r.is_object() || str_of(r, "url").is_empty() {
+        return ""
+    }
+    let cmd = std.sys.command("${ROOT}/blood/neutral/neutral.exe")
+    cmd.args = ["--fetch", str_of(r, "source"), str_of(r, "title"), str_of(r, "url"), "--chars", "1800"]
+    cmd.timeout_ns = 40_000_000_000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(o) = out else { return "" }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(o.stdout)
+    if parsed is .Some(v) { str_of(v, "text") } else { "" }
+}
+
+pub fn concept(id: str) -> http.Response needs { std.sys.Fs, std.sys.Process } {
+    let body: Option<str> = try std.sys.Fs.read_text("${ROOT}/knowledge/tree/tree.json")
+    let parsed: Option<std.json.Value> = if body is .Some(t) { try std.json.Value.parse(t) } else { .None }
+    let .Some(tree) = parsed else {
+        return http.Response.text(500, "the tree could not be read\n")
+    }
+    let n = get(get(tree, "nodes"), id)
+    if !n.is_object() {
+        return http.Response.text(404, "no such concept\n")
+    }
+    let facets: Vec<std.json.Value> = []
+    if n.get_view("facets") is .Some(fs) {
+        for i in 0..fs.len() {
+            if fs.at_view(i) is .Some(f) {
+                let fo = f.to_owned()
+                facets.push(object(["name", "definition"], [text(str_of(fo, "name")), text(str_of(fo, "definition"))]))
+            }
+        }
+    }
+    let units: Vec<std.json.Value> = []
+    let targets = get(tree, "targets")
+    for k in keys_of(targets) {
+        let t = get(targets, k)
+        let rests = if t.get_view("rests_on") is .Some(x) { x.to_owned() } else { get(t, "needs") }
+        for i in 0..rests.len() {
+            if rests.at_view(i) is .Some(x) {
+                if (x.as_str() ?? "") == id {
+                    units.push(object(["key", "title"], [text(k), text(str_of(t, "title"))]))
+                    break
+                }
+            }
+        }
+    }
+    let answer = object(["id", "lesson", "facets", "units", "reference"], [text(id), lesson(n), list(facets), list(units), text(reference_text(n))])
+    http.Response.text(200, answer.encode()).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
+}
+
+test "a unit id drops its sub-part" {
+    assert unit_id("025-01.9624") == "025-01" && unit_id("001-01") == "001-01"
+}

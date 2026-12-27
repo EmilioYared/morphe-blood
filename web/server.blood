@@ -198,6 +198,7 @@ layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
         b.add(.Get, "/static/{name}", 1)?
         b.add(.Get, "/api/tree", 2)?
         b.add(.Post, "/api/known", 3)?
+        b.add(.Get, "/api/concept/{id}", 4)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -208,6 +209,7 @@ layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
             1 => file(req.param(0) ?? "")
             2 => tree_json()
             3 => known(req)
+            4 => concept(req.param(0) ?? "")
             _ => file("index.html")
         }
     }

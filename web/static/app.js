@@ -267,16 +267,19 @@ function draw() {
 
 // ---- the tabs and the prompt line
 function views() {
-  $("views").replaceChildren(...[["tree", "tree"], ["ground", "ground up"]].map(([key, label]) => el("button", {
-    class: "tab", role: "tab", "aria-selected": String(view === key), onclick: () => { view = key; views(); show(); },
+  $("views").replaceChildren(...[["tree", "tree"], ["ground", "ground up"], ["page", "its page"]].map(([key, label]) => el("button", {
+    class: "tab", role: "tab", "aria-selected": String(view === key), "aria-disabled": key === "page" && sel < 0 ? "true" : null,
+    title: key === "page" && sel < 0 ? "pick a concept first" : null,
+    onclick: () => { if (key === "page" && sel < 0) return; view = key; views(); show(); },
   }, label)));
 }
 function show() {
   const g = $("ground");
   g.hidden = view !== "ground";
-  canvas.style.visibility = view === "ground" ? "hidden" : "visible";
+  $("page").hidden = view !== "page";
+  canvas.style.visibility = view === "tree" ? "visible" : "hidden";
   prompt();
-  if (view === "ground") groundUp(); else draw();
+  if (view === "ground") groundUp(); else if (view === "page") page(); else draw();
 }
 // Ground up: the concepts in a reading order, each after everything it rests on: by level, the ground first.
 // With a concept chosen, only the path to it: what it rests on, numbered, the concept itself at the end.
@@ -325,7 +328,10 @@ function prompt() {
   const p = $("promptline");
   const what = sel >= 0 ? `${nodes[sel].name.toLowerCase()}: ${below.reduce((s, v) => s + v, 0)} beneath, ${above.reduce((s, v) => s + v, 0)} built on it.`
     : tab === "cycles" ? "concepts that rest on each other." : tab === "known" ? "what you have marked known." : `${n} concepts, from the ground up.`;
-  if (view === "ground") {
+  if (view === "page" && sel >= 0) {
+    p.replaceChildren(`${nodes[sel].name.toLowerCase()}, as a specimen: its facets, what it stands on, what grows from it.`, el("span", { class: "tri" }, "▶"),
+      el("b", {}, "read on below. esc for the tree."));
+  } else if (view === "ground") {
     p.replaceChildren(sel >= 0 ? `the path to ${nodes[sel].name.toLowerCase()}, in the order to learn it.` : "ground up: each concept after everything it rests on.",
       el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "read top to bottom. esc for everything." : "read top to bottom. click one for its path."));
   } else p.replaceChildren(what, el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "click another, or esc to step back." : "click a concept to see what it rests on."));
@@ -389,6 +395,7 @@ function side() {
   if (d.def) s.append(el("p", { class: "copy" }, d.def));
   s.append(el("p", { class: "copy" }, chip(String(nb), "cyan"), " beneath it, down to the ground. ", chip(String(na), "yellow"), " built on it."));
   if (d.ref && d.ref.url) s.append(el("a", { class: "go", href: d.ref.url, target: "_blank", rel: "noopener" }, `${d.ref.source}: ${d.ref.title.toLowerCase()} ↗`));
+  s.append(el("p", { class: "acts" }, el("button", { class: "act open", onclick: () => { view = "page"; views(); show(); } }, "▸ open its page")));
   s.append(el("p", { class: "acts" }, d.known ? act("take it back", () => markKnown([sel], false), "it is no longer marked known") : act("▸ i know it", () => markKnown([sel], true), "mark it known: studied elsewhere")));
   if (d.facets.length) { s.append(el("h2", {}, "also called")); s.append(el("p", { class: "copy" }, d.facets.map((f) => f.toLowerCase()).join(" · "))); }
   s.append(el("h2", {}, `rests on · ${down[sel].length}`));
@@ -430,7 +437,9 @@ const act = (label, onclick, title = "") => el("button", { class: "act", disable
 function select(i, frame = true) {
   sel = i;
   below = i >= 0 ? reach(i, true) : null; above = i >= 0 ? reach(i, false) : null;
-  side(); prompt();
+  if (view === "page" && i < 0) view = "tree";
+  views(); side(); prompt();
+  if (view === "page") { facetOn = -1; show(); return; }
   if (view === "ground") { groundUp(); return; }
   if (i < 0) { draw(); return; }
   if (frame) { const ids = [...Array(n).keys()].filter((k) => k === i || below[k] || up[i].includes(k)); fit(ids); }
@@ -484,7 +493,7 @@ let picks = [], pick = 0;
 function suggest() {
   const q = cmd.value.trim().toLowerCase();
   picks = [];
-  if (q && !/^(fit|ground|clear|up|ground up|list|tree)$/.test(q)) {
+  if (q && !/^(fit|ground|clear|up|ground up|list|tree|page)$/.test(q)) {
     const starts = [], has = [];
     nodes.forEach((d, i) => { const nm = d.name.toLowerCase(); if (nm.startsWith(q)) starts.push(i); else if (nm.includes(q) || d.facets.some((f) => f.toLowerCase().includes(q))) has.push(i); });
     picks = [...starts, ...has].slice(0, 8);
@@ -498,6 +507,7 @@ function choose(k) { cmd.value = ""; suggest(); if (!visible(k)) { tab = "all"; 
 function run(q) {
   const word = q.trim().toLowerCase();
   if (word === "up" || word === "ground up" || word === "list") { view = "ground"; views(); show(); }
+  else if (word === "page" && sel >= 0) { view = "page"; views(); show(); }
   else if (word === "tree") { view = "tree"; views(); show(); }
   else if (word === "fit") fit();
   else if (word === "ground") { oy = canvas.clientHeight - 50; draw(); }
@@ -518,9 +528,174 @@ cmd.addEventListener("keydown", (e) => {
 addEventListener("keydown", (e) => {
   if (document.activeElement === cmd) return;
   if (e.key === "/") { e.preventDefault(); cmd.focus(); }
+  else if (e.key === "Escape" && view === "page") { view = "tree"; views(); show(); }
   else if (e.key === "Escape" && sel >= 0) { select(-1); fit(); }
 });
 
-addEventListener("resize", resize);
+
+// ---- a concept's page: a specimen plate (the concept as a lit, dithered sphere; its facets as craters, named by
+// leader lines; what it rests on below, on a ground line; what is built on it rising above), then the lesson, the
+// reference, the units that use it, and the facets in words.
+const pageCache = new Map();
+let facetOn = -1, plateHits = [];
+const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function inline(t) {
+  return esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1 ↗</a>');
+}
+function markdown(md) { // just enough for a lesson: headings, quotes, lists, code, paragraphs
+  const out = []; let para = [], list = [], code = null;
+  const flush = () => { if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`); para = []; if (list.length) out.push(`<ul>${list.map((x) => `<li>${inline(x)}</li>`).join("")}</ul>`); list = []; };
+  for (const line of md.split("\n")) {
+    if (code !== null) { if (line.startsWith("```")) { out.push(`<pre>${esc(code.join("\n"))}</pre>`); code = null; } else code.push(line); continue; }
+    if (line.startsWith("```")) { flush(); code = []; continue; }
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    if (h) { flush(); out.push(`<h4>${inline(h[2])}</h4>`); continue; }
+    if (line.startsWith(">")) { flush(); out.push(`<blockquote>${inline(line.replace(/^>\s?/, ""))}</blockquote>`); continue; }
+    const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    if (li) { if (para.length) flush(); list.push(li[1]); continue; }
+    if (!line.trim()) { flush(); continue; }
+    para.push(line.trim());
+  }
+  flush();
+  return out.join("");
+}
+
+// The sphere: lambert light from the upper left, craters where the facets are, a little mottling, then dithered.
+function sphereImage(R, facets, on) {
+  const S = 2, size = Math.ceil((R * 2 + 24) / S), c = size / 2, r = R / S;
+  const cv = document.createElement("canvas"); cv.width = size; cv.height = size;
+  const g = cv.getContext("2d"), img = g.createImageData(size, size), d = img.data;
+  const lx = -0.55, ly = -0.62, lz = 0.56;
+  const craters = facets.map((_, k) => {
+    const lon = (rnd(k * 17 + 3) - 0.5) * 1.9, lat = (rnd(k * 29 + 5) - 0.5) * 1.5;
+    return { x: Math.sin(lon) * Math.cos(lat), y: Math.sin(lat), z: Math.cos(lon) * Math.cos(lat), rad: 0.16 + rnd(k * 7) * 0.12 };
+  });
+  for (let py = 0; py < size; py++) for (let px = 0; px < size; px++) {
+    const x = (px - c) / r, y = (py - c) / r, rr = x * x + y * y, k = (py * size + px) * 4;
+    let v = 0;
+    if (rr <= 1) {
+      const z = Math.sqrt(1 - rr);
+      v = 0.05 + 0.95 * Math.pow(Math.max(0, x * lx + y * ly + z * lz), 1.15);
+      v *= 0.86 + 0.28 * rnd(px * 3 + py * 977); // mottling
+      for (let j = 0; j < craters.length; j++) {
+        const cr = craters[j], dd = Math.hypot(x - cr.x, y - cr.y) / cr.rad;
+        if (cr.z < 0.2 || dd > 1.25) continue;
+        if (dd < 0.82) v *= 0.45 + 0.3 * dd; // the floor
+        else if (dd < 1.05) v = Math.min(1, v * 1.5 + 0.12); // the rim catches the light
+      }
+    } else if (rr < 1.22) v = 0.09 * (1.22 - rr) / 0.22; // a faint halo
+    const on1 = v * 16.5 > BAYER[(py & 3) * 4 + (px & 3)] + rnd(px * 13 + py * 31) * 0.8;
+    d[k] = d[k + 1] = d[k + 2] = 242; d[k + 3] = on1 ? 255 : 0;
+  }
+  g.putImageData(img, 0, 0);
+  return { cv, S, craters: craters.map((cr) => ({ ...cr, sx: cr.x * R, sy: cr.y * R, visible: cr.z >= 0.2 })) };
+}
+
+function drawPlate(cv, i, info) {
+  const w = cv.clientWidth, h = cv.clientHeight, p = cv.getContext("2d"), dp = devicePixelRatio || 1;
+  cv.width = w * dp; cv.height = h * dp; p.setTransform(dp, 0, 0, dp, 0, 0); p.clearRect(0, 0, w, h);
+  plateHits = [];
+  const R = Math.min(118, h * 0.27), cx = w / 2, cy = h * 0.44;
+  const facets = info.facets;
+  const sph = sphereImage(R, facets, facetOn);
+  p.imageSmoothingEnabled = false;
+  p.drawImage(sph.cv, cx - sph.cv.width * sph.S / 2, cy - sph.cv.height * sph.S / 2, sph.cv.width * sph.S, sph.cv.height * sph.S);
+  const label = (text, x, y, colour, align, font, hit) => {
+    p.font = font; p.fillStyle = colour; p.textAlign = align; p.textBaseline = "middle"; p.fillText(text, x, y);
+    const tw = p.measureText(text).width, x0 = align === "right" ? x - tw : align === "center" ? x - tw / 2 : x;
+    if (hit) plateHits.push({ box: [x0 - 4, y - 10, x0 + tw + 4, y + 10], ...hit });
+  };
+  // facets: leader lines from each crater out to its name, left or right of the sphere
+  const vis = sph.craters.map((cr, k) => ({ ...cr, k })).filter((cr) => cr.visible);
+  const left = vis.filter((cr) => cr.sx < 0).sort((a, b) => a.sy - b.sy), right = vis.filter((cr) => cr.sx >= 0).sort((a, b) => a.sy - b.sy);
+  for (const [side, list] of [[-1, left], [1, right]]) {
+    list.forEach((cr, j) => {
+      const x0 = cx + cr.sx, y0 = cy + cr.sy, ly = cy - R * 0.8 + (j + 0.5) * ((R * 1.6) / Math.max(1, list.length));
+      const xl = cx + side * (R + 70), on = cr.k === facetOn;
+      p.strokeStyle = on ? C.ink : C.ink3; p.lineWidth = 1; p.beginPath(); p.moveTo(x0, y0); p.lineTo(cx + side * (R + 18), ly); p.lineTo(xl, ly); p.stroke();
+      p.fillStyle = on ? C.ink : C.ink2; p.beginPath(); p.arc(x0, y0, 2.2, 0, 7); p.fill();
+      if (on) { // a crosshair on the crater being read
+        const rr = Math.max(9, cr.rad * R * 0.9);
+        p.strokeStyle = C.ink; p.lineWidth = 1.4; p.beginPath(); p.arc(x0, y0, rr, 0, 7); p.stroke();
+        p.beginPath(); p.moveTo(x0 - rr - 6, y0); p.lineTo(x0 - rr + 3, y0); p.moveTo(x0 + rr - 3, y0); p.lineTo(x0 + rr + 6, y0);
+        p.moveTo(x0, y0 - rr - 6); p.lineTo(x0, y0 - rr + 3); p.moveTo(x0, y0 + rr - 3); p.lineTo(x0, y0 + rr + 6); p.stroke();
+      }
+      label(`${String(cr.k + 1).padStart(2, "0")}  ${facets[cr.k].name.toLowerCase()}`, xl + side * 8, ly, on ? C.ink : C.ink2, side < 0 ? "right" : "left", `12px "Fragment Mono", monospace`, { facet: cr.k });
+    });
+  }
+  // what it rests on: a ground line beneath, leader lines down to each name
+  const CAP = 7;
+  const byWeight = (ks) => [...ks].sort((a, b) => up[b].length - up[a].length);
+  const below1 = byWeight(down[i]).slice(0, CAP), gy = h - 46;
+  p.strokeStyle = "rgba(242,242,242,0.18)"; p.beginPath(); p.moveTo(40, gy + 14); p.lineTo(w - 40, gy + 14); p.stroke();
+  label("rests on", 40, gy + 30, C.ink3, "left", `500 10px "Martian Mono", monospace`);
+  below1.forEach((k, j) => {
+    const x = 60 + (j + 0.5) * ((w - 120) / below1.length);
+    p.save(); p.strokeStyle = C.cyan; p.globalAlpha = 0.8; p.setLineDash([1.5, 3.5]); p.beginPath();
+    p.moveTo(cx + (j - (below1.length - 1) / 2) * 6, cy + R); p.bezierCurveTo(cx, cy + R + 50, x, gy - 40, x, gy - 6); p.stroke(); p.restore();
+    p.fillStyle = C.cyan; p.fillRect(x - 2, gy - 6, 4, 4);
+    label(nodes[k].name.toLowerCase(), x, gy + 4 + (j % 2) * 15, C.cyan, "center", `11px "Fragment Mono", monospace`, { node: k });
+  });
+  if (down[i].length > CAP) label(`and ${down[i].length - CAP} more`, w - 40, gy + 30, C.ink3, "right", `11px "Fragment Mono", monospace`);
+  // what is built on it: short streaks rising from the top, named
+  const above1 = byWeight(up[i]).slice(0, CAP);
+  above1.forEach((k, j) => {
+    const x = cx + (j - (above1.length - 1) / 2) * Math.min(170, (w - 160) / Math.max(1, above1.length));
+    const ly = 22 + (j % 2) * 16;
+    p.save(); p.strokeStyle = C.yellow; p.globalAlpha = 0.85; p.setLineDash([1.5, 3.5]); p.beginPath(); p.moveTo(cx, cy - R - 4); p.quadraticCurveTo(cx, 60, x, ly + 12); p.stroke(); p.restore();
+    label(nodes[k].name.toLowerCase(), x, ly, C.yellow, "center", `11px "Fragment Mono", monospace`, { node: k });
+  });
+  if (up[i].length > CAP) label(`and ${up[i].length - CAP} more built on it`, cx, 64, C.ink3, "center", `11px "Fragment Mono", monospace`);
+  if (!above1.length) label("nothing is built on it yet", cx, 22, C.ink3, "center", `11px "Fragment Mono", monospace`);
+  if (!facets.length) label("no facets: it is taught as one thing", cx, cy + R + 22, C.ink3, "center", `11px "Fragment Mono", monospace`);
+}
+
+async function page() {
+  const g = $("page");
+  if (sel < 0) { g.replaceChildren(el("p", { class: "copy" }, "pick a concept first.")); return; }
+  const i = sel, d = nodes[i];
+  g.replaceChildren(el("p", { class: "copy" }, "reading " + d.name.toLowerCase() + "…"));
+  let info = pageCache.get(d.id);
+  if (!info) {
+    try { info = await (await fetch("/api/concept/" + encodeURIComponent(d.id))).json(); pageCache.set(d.id, info); }
+    catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read it: " + e.message)); return; }
+  }
+  if (sel !== i || view !== "page") return;
+  const plate = el("canvas", { class: "plate", "aria-label": `${d.name}: its facets, what it rests on and what is built on it` });
+  const sec = (title, note, ...body) => el("section", { class: "psec" }, el("div", { class: "plab" }, el("h3", {}, title), note ? el("p", {}, note) : null), el("div", { class: "pbody" }, ...body));
+  const lessonBody = el("div", { class: "lesson" });
+  if (info.lesson && info.lesson.text) lessonBody.innerHTML = markdown(info.lesson.text);
+  else lessonBody.append(el("p", { class: "copy" }, "no lesson yet. the reference below is the best reading for now."));
+  const ref = d.ref && d.ref.url ? el("figure", { class: "specimen" }, el("blockquote", {}, ...(info.reference || d.def || "").split(/\n+/).filter(Boolean).slice(0, 6).map((t) => el("p", {}, t))),
+    el("figcaption", {}, el("a", { href: d.ref.url, target: "_blank", rel: "noopener" }, `${d.ref.source}: ${d.ref.title.toLowerCase()} ↗`))) : el("p", { class: "copy" }, "no reference yet.");
+  const bySrc = new Map();
+  for (const u of info.units) { const s = u.key.split("/")[0]; if (!bySrc.has(s)) bySrc.set(s, []); bySrc.get(s).push(u); }
+  const used = el("div", {}, ...[...bySrc].map(([s, us]) => el("div", { class: "used" }, chip(short(s), (SRC[(srcIx.get(s) ?? 2) % SRC.length] || SRC[2])[0]),
+    el("ul", { class: "rows" }, ...us.map((u) => el("li", {}, el("span", { class: "urow" }, u.title.toLowerCase() || u.key, el("small", {}, u.key.split("/")[1] || ""))))))));
+  const facetRows = el("ol", { class: "facets" }, ...info.facets.map((f, k) => el("li", { class: k === facetOn ? "on" : "", onclick: () => { facetOn = facetOn === k ? -1 : k; drawPlate(plate, i, info); [...facetRows.children].forEach((li, j) => li.className = j === facetOn ? "on" : ""); } },
+    el("b", {}, String(k + 1).padStart(2, "0") + "  " + f.name.toLowerCase()), f.definition ? el("span", {}, f.definition) : null)));
+  g.replaceChildren(
+    el("div", { class: "platebox" }, plate, el("p", { class: "plate-cap" }, el("span", { class: "tri" }, "▶"), el("b", {}, info.facets.length ? "click a crater's name to read that facet." : "click a name to go to that concept."))),
+    sec("the lesson", info.lesson ? `${info.lesson.kind === "standin" ? "a stand-in" : "a lesson"} · ${info.lesson.book.toLowerCase()}` : "none yet", lessonBody),
+    sec("the reference", d.ref ? d.ref.source : "", ref),
+    sec("used in", `${info.units.length} unit${info.units.length === 1 ? "" : "s"} rest on it`, info.units.length ? used : el("p", { class: "copy" }, "no unit rests on it directly.")),
+    info.facets.length ? sec("facets", "taught inside its lesson", facetRows) : el("span"));
+  requestAnimationFrame(() => drawPlate(plate, i, info));
+  plate.addEventListener("click", (e) => {
+    const r = plate.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const hit = plateHits.find((h) => mx >= h.box[0] && mx <= h.box[2] && my >= h.box[1] && my <= h.box[3]);
+    if (!hit) return;
+    if (hit.facet !== undefined) { facetOn = facetOn === hit.facet ? -1 : hit.facet; drawPlate(plate, i, info); [...facetRows.children].forEach((li, j) => li.className = j === facetOn ? "on" : ""); }
+    else if (hit.node !== undefined) { facetOn = -1; select(hit.node, false); }
+  });
+  plate.addEventListener("mousemove", (e) => {
+    const r = plate.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    plate.style.cursor = plateHits.some((h) => mx >= h.box[0] && mx <= h.box[2] && my >= h.box[1] && my <= h.box[3]) ? "pointer" : "default";
+  });
+  g.scrollTop = 0;
+}
+
+addEventListener("resize", () => { resize(); if (view === "page") page(); });
 await document.fonts.ready;
 views(); tabs(); prompt(); side(); resize(); fit();

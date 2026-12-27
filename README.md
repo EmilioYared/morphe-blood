@@ -179,3 +179,12 @@ know these N" on each ground-up level, "everything up to here" on a path. Tested
 taken back, and the file's SHA-256 was the same as before. Rounds: tree 4 (an untyped `.None`; `std.tasks` needs a
 scheduler, the clock sleeps alone; a `try` on something that cannot fail), server 1. One page bug found in the browser:
 an absent `disabled` written as the text "null" still disables a button.
+
+**A concept's page: the specimen plate (2026-12-27).** `GET /api/concept/{id}` (Blood, checked first time) gives the
+lesson's text (the stand-in or lesson unit the concept is anchored to, cut from the library's `book.md` by its
+`partition.json` lines), the facets with their definitions, the units that rest on it, and the reference's text
+through `neutral.exe --fetch` (cached pages at once). The page ("its page" tab, "open its page", or `page`): a plate
+after their engraved moon, where each element means something: the concept as a lit, dithered sphere; its facets as
+craters named by leader lines (click one: a crosshair, and its definition below); what it rests on along a ground line
+beneath; the most-used of what is built on it rising above (seven a side, "and N more"). Then editorial sections: the
+lesson in a reading column, the reference as a specimen card, the units that use it by source, the facets in words.
