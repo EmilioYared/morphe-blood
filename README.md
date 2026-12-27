@@ -169,3 +169,13 @@ chips torn at the ends like tape (no holes), bars that dither into the dark over
 wordmark, Fragment Mono for the copy. The tree is a dithered starfield whose brightness is how much is built on a
 concept; selecting one tapes its name above a sparkle, raises its prerequisites as cyan streaks and what is built on it
 as yellow, and a line under the picture says what it shows.
+
+**Writing the tree from the page: "i know these" (2026-12-27).** `tree.exe known IDS on|off` takes the tree's lock
+itself (the same folder lock as `prereq.Lock`, two-hour stale rule, about a minute's wait), stamps `known[id]` with
+Python's `now()` format or removes it, and writes the file as Python does; compared with `prereq.set_known` on copies
+(a group with one already known, then one taken back): identical bytes, the lock always released, a wrong id writes
+nothing. The server's `POST /api/known` runs it. On the page: "i know it" / "take it back" in a concept's column, "i
+know these N" on each ground-up level, "everything up to here" on a path. Tested on the real tree: marked, checked,
+taken back, and the file's SHA-256 was the same as before. Rounds: tree 4 (an untyped `.None`; `std.tasks` needs a
+scheduler, the clock sleeps alone; a `try` on something that cannot fail), server 1. One page bug found in the browser:
+an absent `disabled` written as the text "null" still disables a button.

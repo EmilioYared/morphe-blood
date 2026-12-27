@@ -144,6 +144,42 @@ fn file(name: str) -> http.Response needs { std.sys.Fs } {
     }
 }
 
+// "I know these" (or taking it back): {"ids": [...], "on": true}. tree.exe takes the tree's lock and writes it as
+// Python does (prereq.set_known), so the app, the pipeline and this page can all write the tree.
+fn known(req: http.Request) -> http.Response needs { std.sys.Process } {
+    let body = std.text.from_utf8_lossy(req.body_bytes())
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(body)
+    let .Some(v) = parsed else {
+        return http.Response.text(400, "{\"error\": \"not JSON\"}").with_header("content-type", "application/json")
+    }
+    let ids: Vec<str> = []
+    if v.get_view("ids") is .Some(xs) {
+        for i in 0..xs.len() {
+            if xs.at_view(i) is .Some(x) {
+                let id = x.as_str() ?? ""
+                if id.len() > 1 && id.len() < 12 && id.byte(0) == 84 && safe_name(id) {
+                    ids.push(id)
+                }
+            }
+        }
+    }
+    if ids.is_empty() {
+        return http.Response.text(400, "{\"error\": \"no concept ids\"}").with_header("content-type", "application/json")
+    }
+    let on = if v.get_view("on") is .Some(b) { b.as_bool() ?? true } else { true }
+    let cmd = std.sys.command("${ROOT}/blood/tree/tree.exe")
+    cmd.args = ["known", std.text.join(ids, ","), if on { "on" } else { "off" }]
+    cmd.timeout_ns = 90_000_000_000
+    let out = try {
+        let o = std.sys.Process.run(cmd)?
+        http.Response.text(200, o.stdout.trim().clone())
+    } catch {
+        std.sys.Nonzero { output } => http.Response.text(409, output.stdout.trim().clone())
+        std.sys.IoError { .. } => http.Response.text(500, "{\"error\": \"tree.exe did not run\"}")
+    }
+    out.with_header("content-type", "application/json").with_header("cache-control", "no-store")
+}
+
 fn tree_json() -> http.Response needs { std.sys.Fs } {
     let body: Option<str> = try std.sys.Fs.read_text("${ROOT}/knowledge/tree/tree.json")
     let .Some(t) = body else {
@@ -156,11 +192,12 @@ fn tree_json() -> http.Response needs { std.sys.Fs } {
     http.Response.text(200, compact(v).encode()).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
 }
 
-layer App.Tree: http.App needs { std.sys.Fs } {
+layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/static/{name}", 1)?
         b.add(.Get, "/api/tree", 2)?
+        b.add(.Post, "/api/known", 3)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -170,6 +207,7 @@ layer App.Tree: http.App needs { std.sys.Fs } {
         match req.route_id {
             1 => file(req.param(0) ?? "")
             2 => tree_json()
+            3 => known(req)
             _ => file("index.html")
         }
     }

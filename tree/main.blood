@@ -27,14 +27,39 @@ fn has(args: Vec<str>, name: str) -> bool {
     false
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.is_empty() {
-        std.sys.Stdio.write_out("tree check | fold [--dry] [--held a,b] [--at TIME] | echo   [--tree DIR]\n")?
+        std.sys.Stdio.write_out("tree check | fold [--dry] [--held a,b] [--at TIME] | known IDS on|off | echo   [--tree DIR]\n")?
         return 2
     }
     let dir = if flag(args, "--tree").is_empty() { TREE.clone() } else { flag(args, "--tree") }
     let file = "${dir}/tree.json"
+    // `known T1,T2 on|off`: takes the tree's lock itself (it is run by the web server, not under Python's lock).
+    if args[0] == "known" && args.len() >= 3 {
+        let ids: Vec<str> = []
+        for x in args[1].split(",") {
+            if !x.is_empty() {
+                ids.push(x.clone())
+            }
+        }
+        let on = args[2] == "on"
+        if !lock(dir) {
+            std.sys.Stdio.write_out("{\"error\": \"the tree is locked by another writer\"}\n")?
+            return 1
+        }
+        let body: Option<str> = try std.sys.Fs.read_text(file)
+        let parsed: Option<std.json.Value> = if body is .Some(t) { try std.json.Value.parse(t) } else { .None }
+        let changed: Option<std.json.Value> = if parsed is .Some(r) { set_known(r, ids, on, now_text()) } else { .None }
+        let written: Option<()> = if changed is .Some(t2) { try std.sys.write_text(file, dumps(t2)) } else { .None }
+        unlock(dir)
+        if written is .None {
+            std.sys.Stdio.write_out("{\"error\": \"not written: an id is not a concept, or the tree could not be read\"}\n")?
+            return 1
+        }
+        std.sys.Stdio.write_out("${object(["concepts", "known"], [list_of(ids), std.json.Value.Bool { value: on }]).encode()}\n")?
+        return 0
+    }
     let parsed: Option<std.json.Value> = try std.json.Value.parse(std.sys.Fs.read_text(file)?)
     let .Some(root) = parsed else {
         std.sys.Stdio.write_out("{\"error\": \"tree.json is not JSON\"}\n")?

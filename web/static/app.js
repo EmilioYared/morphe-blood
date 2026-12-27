@@ -10,6 +10,7 @@ const canvas = $("tree"), ctx = canvas.getContext("2d");
 const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null) continue; // an absent attribute, not the text "null" (a disabled="null" still disables)
     if (k === "class") e.className = v; else if (k === "style") e.style.cssText = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
   }
@@ -50,7 +51,7 @@ const reach = (i, downward) => { wx.reach(n, ePtr, pairs.length, i, downward ? 1
 const down = Array.from({ length: n }, () => []), up = Array.from({ length: n }, () => []);
 for (let e = 0; e < pairs.length; e += 2) { down[pairs[e]].push(pairs[e + 1]); up[pairs[e + 1]].push(pairs[e]); }
 const cycles = [...Array(n).keys()].filter(cyc);
-const knownCount = nodes.filter((d) => d.known).length;
+let knownCount = nodes.filter((d) => d.known).length;
 
 const maxW = Math.max(...Array.from({ length: n }, (_, i) => L[4 * i + 2]));
 const W = Math.max(1000, maxW * 18), GAP = 110;
@@ -293,6 +294,12 @@ function groundUp() {
     const known = r.filter((i) => nodes[i].known).length;
     const label = el("div", { class: "gu-label" }, el("h3", {}, l === 0 ? "ground" : "level " + l),
       el("p", {}, `${r.length} · ${known} known`), el("div", { class: "track" }, ditherBar(known / r.length, C.green, l * 31)));
+    const todo = r.filter((i) => !nodes[i].known);
+    if (todo.length) label.append(act(todo.length === 1 ? "▸ i know it" : `▸ i know these ${todo.length}`, () => markKnown(todo, true)));
+    if (path) {
+      const upTo = rows.slice(0, l + 1).flat().filter((i) => !nodes[i].known);
+      if (upTo.length > todo.length) label.append(act(`▸ everything up to here ${upTo.length}`, () => markKnown(upTo, true)));
+    }
     const words = el("div", { class: "gu-words" }, ...r.map((i) => {
       step++;
       const cls = [nodes[i].known ? "known" : "", cyc(i) ? "cycle" : "", hub(i) > 0.55 ? "hub" : ""].join(" ");
@@ -382,6 +389,7 @@ function side() {
   if (d.def) s.append(el("p", { class: "copy" }, d.def));
   s.append(el("p", { class: "copy" }, chip(String(nb), "cyan"), " beneath it, down to the ground. ", chip(String(na), "yellow"), " built on it."));
   if (d.ref && d.ref.url) s.append(el("a", { class: "go", href: d.ref.url, target: "_blank", rel: "noopener" }, `${d.ref.source}: ${d.ref.title.toLowerCase()} ↗`));
+  s.append(el("p", { class: "acts" }, d.known ? act("take it back", () => markKnown([sel], false), "it is no longer marked known") : act("▸ i know it", () => markKnown([sel], true), "mark it known: studied elsewhere")));
   if (d.facets.length) { s.append(el("h2", {}, "also called")); s.append(el("p", { class: "copy" }, d.facets.map((f) => f.toLowerCase()).join(" · "))); }
   s.append(el("h2", {}, `rests on · ${down[sel].length}`));
   s.append(down[sel].length ? el("ul", { class: "rows" }, ...down[sel].map(row)) : el("p", { class: "copy" }, "nothing. it is on the ground."));
@@ -389,6 +397,34 @@ function side() {
   s.append(up[sel].length ? el("ul", { class: "rows" }, ...up[sel].map(row)) : el("p", { class: "copy" }, "nothing yet."));
   if (d.tags.length) s.append(el("p", { class: "copy", style: "margin-top:40px;color:var(--ink3)" }, d.tags.join(" · ")));
 }
+
+// ---- marking known: written through the Blood server (tree.exe takes the tree's lock)
+let writing = false;
+async function markKnown(ids, on) {
+  if (writing || !ids.length) return;
+  writing = true; side(); if (view === "ground") groundUp();
+  try {
+    const r = await fetch("/api/known", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: ids.map((i) => nodes[i].id), on }) });
+    const got = await r.json().catch(() => ({}));
+    if (!r.ok || got.error) throw new Error(got.error || "status " + r.status);
+    for (const i of ids) nodes[i].known = on;
+    knownCount = nodes.filter((d) => d.known).length;
+    TABS.find((t) => t[0] === "known")[3] = knownCount;
+    flash(on ? `${ids.length === 1 ? nodes[ids[0]].name.toLowerCase() : ids.length + " concepts"} marked known.` : `${nodes[ids[0]].name.toLowerCase()} taken back.`);
+  } catch (e) {
+    flash("not saved: " + e.message, true);
+  }
+  writing = false;
+  tabs(); side(); prompt();
+  if (view === "ground") groundUp(); else draw();
+}
+let flashTimer = 0;
+function flash(text, bad = false) {
+  const r = $("resultline");
+  r.replaceChildren(el("span", { style: `color:${bad ? C.red : C.green}` }, "▸ "), text);
+  clearTimeout(flashTimer); flashTimer = setTimeout(prompt, 3500);
+}
+const act = (label, onclick, title = "") => el("button", { class: "act", disabled: writing ? "" : null, title, onclick }, writing ? "saving…" : label);
 
 // ---- selection
 function select(i, frame = true) {
