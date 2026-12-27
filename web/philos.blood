@@ -196,7 +196,7 @@ fn bool_v(b: bool) -> std.json.Value {
 }
 
 // Every source with its four stages, when last sat, and units sat of units; then the cards due and the notes kept.
-pub fn philos_index() -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+pub fn philos_index_body() -> str needs { std.sys.Fs, std.sys.Clock } {
     let out: Vec<std.json.Value> = []
     for s in list_sources() {
         let id = if s.book.is_empty() { s.slug.clone() } else { book_slug(s.book) }
@@ -248,7 +248,7 @@ pub fn philos_index() -> http.Response needs { std.sys.Fs, std.sys.Clock } {
             }
         }
     }
-    json_response(object(["sources", "due", "cards", "notes"], [list(out), num(due), num(deck.len()), num(notes)]))
+    object(["sources", "due", "cards", "notes"], [list(out), num(due), num(deck.len()), num(notes)]).encode()
 }
 
 // ---- today (lib/today.ts): one JSON file per day under today/
@@ -518,4 +518,22 @@ test "a date is YYYY-MM-DD" {
 
 test "a task's words are tidied" {
     assert clean_text("  read   the\nchapter ") == "read the chapter"
+}
+
+// The index, kept for three minutes as the app keeps it (lib/philos.ts FRESH_MS): reading every book to see whether its
+// cut is current takes seconds; a request within the minutes is answered from what was read.
+pub fn philos_index(cache: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.time.wall_ns() / 1_000_000
+    let hit: Option<str> = std.sync.Shared.with_mutex(cache, { c => if c.len() == 2 && now - (std.num.parse_i64(c[0]) catch { _ => 0 }) < 180_000 { .Some(c[1].clone()) } else { .None } })
+    let fresh = hit is .None
+    let body: str = if hit is .Some(b) { b.clone() } else { philos_index_body() }
+    if fresh {
+        let keep = body.clone()
+        std.sync.Shared.with_mutex(cache, { mut c =>
+            c.clear()
+            c.push("${now}")
+            c.push(keep.clone())
+        })
+    }
+    http.Response.text(200, body).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
 }

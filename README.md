@@ -224,3 +224,10 @@ add, toggle, remove, rename, resize, carry). Pixel diff against the real home: 0
 mouse pointer and compression. Switching: `philos` in the Blood console, `blood` in Philos's (where the app has
 `stationery`), remembered in the browser. Not yet: the index takes 2.8 s (the app caches it); the other places say they
 come in later phases.
+
+**Philos, phase 2: every source (2026-12-27).** SourceBrowser ported: the search (a kind as a word filters, stage:
+too), the sort, the count, the kind and stage chips with their counts, the list drawn 40 px rows at a time (only the
+rows in view, a screen either side), arrows and Enter, the query kept in the address. Pixel diff against the real list
+at the same size: 72 pixels below the top bar (compression); the top bar differs only because the timing reads "0 ms"
+(the port searches in the browser) where the app's server reads "163 ms", so the box ends a little later. The index is
+now kept for three minutes as the app keeps it (`philos_index` with a shared cache in the server's layer).

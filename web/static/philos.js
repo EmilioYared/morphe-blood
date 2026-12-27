@@ -353,6 +353,73 @@ function today(root, titled = true) {
   fetch(`/api/today/${todayD}`).then((r) => r.json()).then((d) => { if (d.error) t.error = d.error; else t.state = d; draw(); }).catch((e) => { t.error = String(e); draw(); });
 }
 
+
+// ---- every source (SourceBrowser.tsx): search, filters, sort; only the rows on screen are drawn
+const ROW = 40;
+const STAGE_CHIPS = [{ id: "", label: "any stage" }, { id: "new", label: "not started" }, { id: "started", label: "in progress" }, { id: "prepare", label: "cut into units" }];
+const BROWSE_SORTS = [{ id: "", label: "best first" }, { id: "recent", label: "last sat" }, { id: "name", label: "name" }, { id: "progress", label: "furthest along" }];
+const satAgo = (ms) => { if (!ms) return "never sat"; const d = Math.floor((Date.now() - ms) / 86_400_000); return d <= 0 ? "sat today" : d === 1 ? "sat yesterday" : d < 30 ? `sat ${d} days ago` : `sat ${Math.floor(d / 30)} mo ago`; };
+async function sources(pane) {
+  const ix = index || await loadIndex();
+  const p = here().params;
+  const query = { q: p.get("q") || "", kind: p.get("kind") || "", stage: p.get("stage") || "", sort: p.get("sort") || "" };
+  let result = null, ms = null, at = 0;
+  const q = h("input", { class: "ph-browse-q", autofocus: true, value: query.q, placeholder: "search by name; a kind as a word filters (paper quantum), stage:notes too", "aria-label": "Search sources", spellcheck: "false" });
+  const sort = h("select", { "aria-label": "Sort" }, BROWSE_SORTS.map((s) => h("option", { value: s.id, selected: s.id === query.sort }, s.label)));
+  const count = h("span", { class: "ph-browse-count" });
+  const filters = h("div", { class: "ph-browse-filters" });
+  const inner = h("div", { style: { position: "relative" } });
+  const box = h("div", { class: "ph-browse-list", role: "listbox", "aria-label": "Sources", tabindex: "0" }, inner);
+  const run = () => {
+    const t = performance.now();
+    result = searchSources(ix.sources, { q: query.q, kind: query.kind, stage: query.stage, sort: query.sort || undefined, limit: 500 });
+    ms = Math.round(performance.now() - t);
+    const keep = new URLSearchParams(); for (const k of ["q", "kind", "stage", "sort"]) if (query[k]) keep.set(k, query[k]);
+    history.replaceState(null, "", `#/sources${keep.toString() ? "?" + keep : ""}`);
+  };
+  const set = (patch) => { Object.assign(query, patch); at = 0; box.scrollTop = 0; run(); draw(); };
+  const open = (it) => it && go(`/books/${encodeURIComponent(it.slug)}`);
+  function rows() {
+    const total = result.total, top = box.scrollTop, height = box.clientHeight || 600;
+    const from = Math.max(0, Math.floor(top / ROW) - 20), to = Math.min(total, Math.ceil((top + height) / ROW) + 20);
+    inner.style.height = `${total * ROW}px`;
+    inner.replaceChildren(...Array.from({ length: Math.max(0, to - from) }, (_, k) => {
+      const i = from + k, it = result.items[i];
+      return h("div", { class: `ph-brow${i === at ? " on" : ""}`, style: { top: `${i * ROW}px`, height: `${ROW}px` }, role: "option", "aria-selected": String(i === at), onmouseenter: () => { at = i; rows(); } },
+        ...(it ? [h("span", { class: "ph-pips", "aria-label": "convert, prepare, tutor, notes" }, it.stages.map((on, j) => h("i", { style: on ? { background: STAGE_COLOUR[j] } : null }))),
+          link(`/books/${encodeURIComponent(it.slug)}`, { class: "ph-brow-title" }, it.title), h("span", { class: "ph-brow-kind" }, it.kind), h("span", { class: "ph-brow-last" }, satAgo(it.folder_last)),
+          link(`/books/${encodeURIComponent(it.slug)}?ch=${it.folder_last ? "tutor" : it.stages[1] ? "tutor" : "prepare"}`, { class: "ph-brow-go" }, it.folder_last ? "continue" : it.stages[1] ? "start" : "prepare")]
+          : [h("span", { class: "ph-brow-wait" })]));
+    }));
+    box.querySelector(".ph-browse-none")?.remove();
+    if (total === 0) box.append(h("p", { class: "ph-browse-none" }, "No source matches. Try fewer words, or another kind."));
+  }
+  function draw() {
+    const kindList = Object.entries(result.kinds).sort((a, b) => b[1] - a[1]), shown = Object.values(result.kinds).reduce((n, k) => n + k, 0);
+    count.replaceChildren(h("b", {}, result.total.toLocaleString()), ` of ${ix.sources.length.toLocaleString()}`, ms !== null ? h("small", {}, ` · ${ms} ms`) : null);
+    filters.replaceChildren(h("button", { class: !query.kind ? "on" : "", onclick: () => set({ kind: "" }) }, "every kind ", h("small", {}, shown.toLocaleString())),
+      ...kindList.map(([k, n]) => h("button", { class: query.kind === k ? "on" : "", onclick: () => set({ kind: query.kind === k ? "" : k }) }, `${k} `, h("small", {}, n.toLocaleString()))),
+      h("span", { class: "ph-browse-sep" }),
+      ...STAGE_CHIPS.map((c) => h("button", { class: query.stage === c.id ? "on" : "", onclick: () => set({ stage: c.id }) }, c.label)));
+    rows();
+  }
+  let wait = 0;
+  q.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => set({ q: q.value }), q.value ? 90 : 0); });
+  sort.addEventListener("change", () => set({ sort: sort.value }));
+  box.addEventListener("scroll", rows, { passive: true });
+  const main = h("main", { class: "ph-browse", onkeydown: (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); at = Math.max(0, Math.min(result.total - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
+      if (at * ROW < box.scrollTop || (at + 1) * ROW > box.scrollTop + box.clientHeight) box.scrollTop = at * ROW - box.clientHeight / 2;
+      rows();
+    } else if (e.key === "Enter" && e.target !== q) open(result.items[at]);
+    else if (e.key === "Enter" && e.target === q) { e.preventDefault(); open(result.items[at]); }
+  } }, h("div", { class: "ph-browse-top" }, q, sort, count), filters, box);
+  pane.replaceChildren(main);
+  run(); draw(); q.focus();
+  new ResizeObserver(rows).observe(box);
+}
+
 // ---- the places not yet ported: said plainly, in Philos's own panel
 function notYet(pane, what) {
   pane.replaceChildren(h("main", { class: "ph-home", style: { display: "block" } }, h("section", { class: "ph-panel" },
@@ -365,6 +432,7 @@ async function render() {
   const pane = $("#ph-pane"), { path } = here();
   con.q = ""; drawConsole();
   if (path === "/") await home(pane);
+  else if (path === "/sources") await sources(pane);
   else notYet(pane, (PLACES.find((p) => path.startsWith(p.href.split("?")[0])) || { label: path })?.label || path);
   drawConsole();
 }

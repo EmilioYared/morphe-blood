@@ -193,6 +193,8 @@ fn tree_json() -> http.Response needs { std.sys.Fs } {
 }
 
 layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let philos_cache: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/static/{name}", 1)?
@@ -221,7 +223,7 @@ layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
             6 => source(req.param(0) ?? "")
             7 => unit(req.param(0) ?? "", req.param(1) ?? "")
             8 => save_note(req)
-            9 => philos_index()
+            9 => philos_index(philos_cache)
             10 => today_get(req.param(0) ?? "")
             11 => today_post(req)
             _ => file("index.html")
