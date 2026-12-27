@@ -7,7 +7,8 @@ that MORPHE's Python pipeline calls, with Python's version kept as the fallback:
 - `neutral/`: finds a concept's neutral references (Wikipedia, Wikibooks, language references, specifications,
   encyclopedias) and reads their text, politely (one request a second per site, shared across processes).
 - `claude/`: one turn with Claude through the signed-in `claude` CLI, every tool off, in a clean context.
-- `tree/`: checks the prerequisite tree and folds concepts that share a reference, writing the tree exactly as Python does.
+- `tree/`: places a unit's concepts on the prerequisite tree, folds concepts that share a reference, and checks it, writing
+  the tree exactly as Python does.
 
 Build: `blood build -o neutral.exe` in `neutral/`, `blood build -o tree.exe` in `tree/` (Blood 0.0.25; paths are set
 for the author's machine in `fetch.blood` and `main.blood`). Licensed under PolyForm Noncommercial 1.0.0.
@@ -29,7 +30,7 @@ See `docs/research/README.md` for why.
 | Piece | Replaces | State |
 |---|---|---|
 | `claude/` | `claude_cli.complete` and `common.extract_json` (one model turn, the object in its reply) | **In use** (2026-12-27): planning's `prereq.ask` calls `claude-ask.exe`; Python's call for a local model, tools, or a failure |
-| `tree/` | `prereq.check` and `prereq.fold_same_ref` (the tree's integrity, and folding nodes that share a reference) | **In use** for `fold` (2026-12-27); `check` ported, not wired (in-process Python is faster than starting a program for it) |
+| `tree/` | `prereq.check`, `prereq.fold_same_ref`, and the planner's placing (`_Place.place` and `commit`) | **In use** for `fold` and placing (2026-12-27); `check` ported, not wired (in-process Python is faster than starting a program for it) |
 | `neutral/` | `services/ingest/pipeline/neutral.py` (the neutral-source readers) | **In use** (2026-12-27): `neutral.py` calls `neutral.exe` for `options` and `fetch`; Python's readers are the fallback (`MORPHE_BLOOD=0` to force them) |
 
 ## The trial log
@@ -121,3 +122,19 @@ files left. `prereq.ask` uses it, so every planning call goes through Blood.
 
 Next for the planner: the placing step (`_Place.place` and `commit`: by id, by name, by shared reference, or a new
 node), then the embedding of nearby concepts (Ollama), then the orchestration with its four workers.
+
+**Selective from here (2026-12-27).** A full port would be about 95,000 lines of Blood for a backend that is mostly prompts
+and JSON, where the checker cannot speed up the real loop (change a prompt, run it, read the model). So Blood takes the
+deterministic data code (the tree and its file, the readers, integrity, placing) and new performance-sensitive work;
+prompt orchestration stays in Python.
+
+**tree: placing** (`tree.exe place --request FILE`, about 400 lines, 1 test). The planner's deterministic heart: a
+unit's concepts become nodes by id, by name, by a Wikidata item or reference shared with a node (a facet when named
+differently), or a new node carrying its reference; joined names no article carries, and names with no reference, are
+the unit's terms. A request places groups in order (units, or one level of prerequisites) and writes once: new nodes,
+facets, the units' records, the edges. Python's `_Place.settle` sends it, holding the lock, with Python's place and
+commit as the fallback; `plan_units` uses it for both stages. 2 rounds (three stored loop values needing `.clone()`),
+the test passed first time, and the comparison with Python (every path: id, name, Wikidata hit, shared reference, new
+node, joined and article-less terms, a repeated name, presets, a level of prerequisites, a new node reused by the next
+unit) gave **the same answers and a byte-identical tree on the first try**. The planner's port stops here: its
+orchestration is prompts, which stay in Python.

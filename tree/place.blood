@@ -1,0 +1,395 @@
+namespace tree
+
+// Placing concepts on the tree (prereq._Place.place and commit), in Blood (2026-12-27). Python asks the model and finds
+// each concept's reference (`prepared`); this puts them on the tree and writes it:
+// - a name that is a node id, or a known name, is that node;
+// - one Wikidata or reference shared with a node is that node (a facet when named differently);
+// - no reference, or a joined name ("A and B") no article carries as such, is a term of the unit, not a node;
+// - anything else becomes a new node carrying its reference.
+// A request places groups in order (a unit's concepts, or one concept's prerequisites), then writes everything once:
+// new nodes, facets, the units' records, the prerequisites' edges.
+
+pub struct Placer {
+    pub nodes: std.json.Value
+    pub by_name: Map<str, str>
+    pub by_ref: Map<str, str>
+    pub new_ids: Vec<str>
+    pub new_nodes: Vec<std.json.Value>
+    pub facet_of: Vec<str>
+    pub facet_v: Vec<std.json.Value>
+    pub next: u64
+}
+
+fn all_digits(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+// "T" and digits: a node id.
+fn is_id(s: str) -> bool {
+    s.len() > 1 && s.byte(0) == 84 && all_digits(s[1..s.len()].clone())
+}
+
+// The keys a node is found by: its Wikidata item (when it came through Wikipedia), its reference, its article.
+pub fn keys_for(n: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if n.get_view("wikidata") is .Some(w) {
+        if str_of(w, "via") == "wikipedia" {
+            out.push("q\t${str_of(w, "id")}")
+        }
+    }
+    if n.get_view("ref") is .Some(r) {
+        if r.len() > 0 {
+            out.push("ref\t${str_of(r, "source")}\t${std.text.lower(str_of(r, "title"))}")
+        }
+    }
+    if n.get_view("wiki") is .Some(w) {
+        let t = str_of(w, "title")
+        if !t.is_empty() {
+            out.push("ref\twikipedia\t${std.text.lower(t)}")
+        }
+    }
+    out
+}
+
+pub fn placer(root: std.json.Value) -> Placer {
+    let nodes = get(root, "nodes")
+    let by_name: Map<str, str> = Map.new()
+    let by_ref: Map<str, str> = Map.new()
+    let top: u64 = 0
+    for k in keys_of(nodes) {
+        let n = get(nodes, k)
+        by_name.insert(norm(str_of(n, "name")), k.clone())
+        for key in keys_for(n) {
+            if by_ref.lookup(key) is .None {
+                by_ref.insert(key.clone(), k.clone())
+            }
+        }
+        if all_digits(k[1..k.len()].clone()) && num(k) > top {
+            top = num(k)
+        }
+    }
+    Placer { nodes: nodes, by_name: by_name, by_ref: by_ref, new_ids: [], new_nodes: [], facet_of: [], facet_v: [], next: top + 1 }
+}
+
+fn node_name(p: Placer, k: str) -> Option<str> {
+    for i in 0..p.new_ids.len() {
+        if p.new_ids[i] == k {
+            return .Some(str_of(p.new_nodes[i], "name"))
+        }
+    }
+    if p.nodes.get_view(k) is .Some(n) {
+        return .Some(str_of(n, "name"))
+    }
+    .None
+}
+
+// The name without anything in parentheses, compared as names are.
+fn bare_norm(x: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < x.len() {
+        if x.byte(i) == 40 {
+            let close = x.find_from(")", i) ?? std.u64.MAX
+            if close != std.u64.MAX {
+                i = close + 1
+                continue
+            }
+        }
+        let j = i + 1
+        while j < x.len() && !x.is_char_boundary(j) {
+            j += 1
+        }
+        out.push(x[i..j])
+        i = j
+    }
+    norm(out)
+}
+
+// A unit's or a concept's placed names, in the order they were placed.
+pub struct Placed {
+    pub names: Vec<str>
+    pub ids: Vec<str>
+    pub terms: Vec<str>
+}
+
+fn put(mut got: Placed, name: str, id: str) {
+    for i in 0..got.names.len() {
+        if got.names[i] == name {
+            got.ids[i] = id.clone()
+            return
+        }
+    }
+    got.names.push(name.clone())
+    got.ids.push(id.clone())
+}
+
+fn facet(mut p: Placer, hit: str, name: str, definition: str) {
+    p.facet_of.push(hit.clone())
+    p.facet_v.push(object(["name", "definition"], [text(name), text(definition)]))
+}
+
+fn sorted_tags(it: std.json.Value) -> Vec<str> {
+    let tags: Vec<str> = []
+    if it.get_view("tags") is .Some(xs) {
+        for i in 0..xs.len() {
+            if xs.at_view(i) is .Some(x) {
+                if x.as_str() is .Some(s) {
+                    let t = std.text.lower(s.trim())
+                    if !has_id(tags, t) {
+                        tags.push(t)
+                    }
+                }
+            }
+        }
+    }
+    tags.sort_by { a, b => cmp_str(a, b) }
+    let out: Vec<str> = []
+    for i in 0..std.num.min(3, tags.len()) {
+        out.push(tags[i].clone())
+    }
+    out
+}
+
+pub fn place(mut p: Placer, items: std.json.Value, target: str, prepared: std.json.Value, at: str) -> Placed {
+    let got = Placed { names: [], ids: [], terms: [] }
+    let rest: Vec<u64> = []
+    for i in 0..items.len() {
+        let it = if items.at_view(i) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+        let nm = str_of(it, "name").trim().clone()
+        if nm.is_empty() {
+            continue
+        }
+        if is_id(nm) {
+            if node_name(p, nm) is .Some(_) {
+                put(mut got, nm, nm)
+            }
+            continue
+        }
+        if p.by_name.lookup(norm(nm)) is .Some(k) {
+            put(mut got, nm, k)
+        } else {
+            rest.push(i)
+        }
+    }
+    for i in rest {
+        let it = if items.at_view(i) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+        let nm = str_of(it, "name").trim().clone()
+        let definition = str_of(it, "definition")
+        if p.by_name.lookup(norm(nm)) is .Some(k) {
+            put(mut got, nm, k)
+            continue
+        }
+        let pr = get(prepared, nm)
+        let hit = str_of(pr, "hit")
+        if !hit.is_empty() {
+            if node_name(p, hit) is .Some(hit_name) {
+                put(mut got, nm, hit)
+                if norm(nm) != norm(hit_name) {
+                    facet(mut p, hit, nm, definition)
+                }
+                if p.by_name.lookup(norm(nm)) is .None {
+                    p.by_name.insert(norm(nm), hit.clone())
+                }
+                continue
+            }
+        }
+        let pk = get(pr, "pk")
+        let fields = get(pr, "fields")
+        let title = str_of(pk, "title")
+        let joined = if pr.get_view("joined") is .Some(j) { j.as_bool() ?? false } else { false }
+        if title.is_empty() || (joined && bare_norm(title) != bare_norm(nm)) {
+            got.terms.push(nm.clone())
+            continue
+        }
+        let keys = keys_for(fields)
+        let found = ""
+        for key in keys {
+            if found.is_empty() {
+                if p.by_ref.lookup(key) is .Some(k) {
+                    found = k.clone()
+                }
+            }
+        }
+        if !found.is_empty() {
+            // The same reference: the same concept (or a facet of it, taught in its lesson).
+            put(mut got, nm, found)
+            if norm(nm) != norm(node_name(p, found) ?? "") {
+                facet(mut p, found, nm, definition)
+            }
+            if p.by_name.lookup(norm(nm)) is .None {
+                p.by_name.insert(norm(nm), found.clone())
+            }
+            continue
+        }
+        let k = "T${p.next}"
+        p.next += 1
+        let def_text = str_of(pk, "definition")
+        if def_text.is_empty() {
+            def_text = if definition.is_empty() { nm.clone() } else { definition.clone() }
+        }
+        let n = object(["id", "name", "definition", "tags", "anchors", "added", "added_for"],
+                       [text(k), text(nm), text(def_text.trim()), list_of(sorted_tags(it)), list([]), text(at), text(target)])
+        for f in keys_of(fields) {
+            n = with_member(n, f, get(fields, f))
+        }
+        p.new_ids.push(k.clone())
+        p.new_nodes.push(n)
+        put(mut got, nm, k)
+        p.by_name.insert(norm(nm), k.clone())
+        for key in keys {
+            if p.by_ref.lookup(key) is .None {
+                p.by_ref.insert(key.clone(), k.clone())
+            }
+        }
+    }
+    got
+}
+
+// The tree with what was placed written in: new nodes, facets (one per name), edges, units' records merged.
+pub fn commit(p: Placer, root: std.json.Value, edges: Vec<Edge>, unit_keys: Vec<str>, units: Vec<std.json.Value>) -> std.json.Value {
+    let nk = keys_of(p.nodes)
+    let nv: Vec<std.json.Value> = []
+    for k in nk {
+        nv.push(get(p.nodes, k))
+    }
+    for i in 0..p.new_ids.len() {
+        nk.push(p.new_ids[i].clone())
+        nv.push(p.new_nodes[i].clone())
+    }
+    for f in 0..p.facet_of.len() {
+        for i in 0..nk.len() {
+            if nk[i] == p.facet_of[f] {
+                let items: Vec<std.json.Value> = []
+                let dup = false
+                let want = norm(str_of(p.facet_v[f], "name"))
+                if nv[i].get_view("facets") is .Some(old) {
+                    for j in 0..old.len() {
+                        if old.at_view(j) is .Some(x) {
+                            if norm(str_of(x.to_owned(), "name")) == want {
+                                dup = true
+                            }
+                            items.push(x.to_owned())
+                        }
+                    }
+                }
+                if !dup {
+                    items.push(p.facet_v[f].clone())
+                    nv[i] = with_member(nv[i], "facets", list(items))
+                }
+            }
+        }
+    }
+    let present: Map<str, u64> = Map.new()
+    for k in nk {
+        present.insert(k.clone(), 0)
+    }
+    let es = edges_of(root)
+    for e in edges {
+        if present.lookup(e.a) is .Some(_) && present.lookup(e.b) is .Some(_) && e.a != e.b {
+            es.push(Edge { a: e.a.clone(), b: e.b.clone(), kind: e.kind.clone() })
+        }
+    }
+    es.sort_by { x, y => cmp_edge(x, y) }
+    let ev: Vec<std.json.Value> = []
+    for i in 0..es.len() {
+        if i > 0 && cmp_edge(es[i], es[i - 1]) == .Equal {
+            continue
+        }
+        ev.push(list_of([es[i].a.clone(), es[i].b.clone(), es[i].kind.clone()]))
+    }
+    let targets = get(root, "targets")
+    for u in 0..unit_keys.len() {
+        let rec = if targets.get_view(unit_keys[u]) is .Some(old) { old.to_owned() } else { object([], []) }
+        for f in keys_of(units[u]) {
+            rec = with_member(rec, f, get(units[u], f))
+        }
+        targets = with_member(targets, unit_keys[u], rec)
+    }
+    let out = with_member(root, "nodes", object(nk, nv))
+    out = with_member(out, "edges", list(ev))
+    with_member(out, "targets", targets)
+}
+
+// One request: {"at", "model", "groups": [{"items", "for", "prepared", "unit": {"key", "title", "pre"}, "needs_of"}]}.
+// Returns the new tree and the answer {"groups": [{"ids": [[name, id]], "terms"}], "added": [id]}.
+pub struct Settled {
+    pub tree: std.json.Value
+    pub answer: std.json.Value
+}
+
+pub fn settle(root: std.json.Value, req: std.json.Value) -> Settled {
+    let at = str_of(req, "at")
+    let model = str_of(req, "model")
+    let p = placer(root)
+    let groups = get(req, "groups")
+    let edges: Vec<Edge> = []
+    let unit_keys: Vec<str> = []
+    let units: Vec<std.json.Value> = []
+    let answers: Vec<std.json.Value> = []
+    for g in 0..groups.len() {
+        let grp = if groups.at_view(g) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+        let placed = place(mut p, get(grp, "items"), str_of(grp, "for"), get(grp, "prepared"), at)
+        let pairs: Vec<std.json.Value> = []
+        for i in 0..placed.names.len() {
+            pairs.push(list_of([placed.names[i].clone(), placed.ids[i].clone()]))
+        }
+        answers.push(object(["ids", "terms"], [list(pairs), list_of(placed.terms)]))
+        let from = str_of(grp, "needs_of")
+        if !from.is_empty() {
+            let seen: Vec<str> = []
+            for b in placed.ids {
+                if !has_id(seen, b) {
+                    seen.push(b.clone())
+                    if b != from {
+                        edges.push(Edge { a: from.clone(), b: b.clone(), kind: "needs" })
+                    }
+                }
+            }
+        }
+        let unit = get(grp, "unit")
+        if unit.is_object() {
+            let rests: Vec<str> = []
+            for k in strs_of(unit, "pre") {
+                if !has_id(rests, k) {
+                    rests.push(k.clone())
+                }
+            }
+            for k in placed.ids {
+                if !has_id(rests, k) {
+                    rests.push(k.clone())
+                }
+            }
+            unit_keys.push(str_of(unit, "key"))
+            units.push(object(["title", "rests_on", "needs", "terms", "planned", "model", "how"],
+                              [get(unit, "title"), list_of(rests), list_of(rests), list_of(placed.terms), text(at), text(model), text("units")]))
+        }
+    }
+    let tree = commit(p, root, edges, unit_keys, units)
+    Settled { tree: tree, answer: object(["groups", "added"], [list(answers), list_of(p.new_ids)]) }
+}
+
+test "a unit's concepts: known by name, by shared reference, new, or a term" {
+    let root = std.json.Value.parse(r#"{"nodes": {"T1": {"name": "Heap", "definition": "d", "anchors": [], "ref": {"source": "wikipedia", "title": "Binary heap"}}},
+        "edges": [], "targets": {}, "decisions": []}"#) catch { _ => std.json.Value.Null }
+    let req = std.json.Value.parse(r#"{"at": "now", "model": "sonnet", "groups": [{"for": "src/001", "unit": {"key": "src/001", "title": "One", "pre": []},
+        "items": [{"name": "heap"}, {"name": "Binary heap (array)", "definition": "x"}, {"name": "Sift up", "tags": ["Algorithms", "algorithms", "B"]}, {"name": "Lists and arrays"}],
+        "prepared": {"Binary heap (array)": {"pk": {"title": "Binary heap"}, "fields": {"ref": {"source": "wikipedia", "title": "Binary heap"}}, "joined": false},
+                     "Sift up": {"pk": {"title": "Sift-up", "definition": " Moving up. "}, "fields": {"ref": {"source": "wikipedia", "title": "Sift-up"}}, "joined": false},
+                     "Lists and arrays": {"pk": {"title": "Array"}, "fields": {}, "joined": true}}}]}"#) catch { _ => std.json.Value.Null }
+    let done = settle(root, req)
+    let unit = get(get(done.tree, "targets"), "src/001")
+    assert strs_of(unit, "rests_on") == ["T1", "T2"]
+    assert strs_of(unit, "terms") == ["Lists and arrays"]
+    let t2 = get(get(done.tree, "nodes"), "T2")
+    assert str_of(t2, "definition") == "Moving up." && strs_of(t2, "tags") == ["algorithms", "b"]
+    assert get(get(get(done.tree, "nodes"), "T1"), "facets").len() == 1
+}
