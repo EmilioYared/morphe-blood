@@ -1,0 +1,188 @@
+namespace web
+
+// The experimental frontend's server (2026-12-27): http://localhost:3170. It serves the page (static/) and reads
+// MORPHE's prerequisite tree, read-only: /api/tree gives the page what it draws, compactly.
+
+pub const ROOT: str = "D:/personal_projects/KNOWLEDGE_WEB"
+pub const STATIC: str = "D:/personal_projects/KNOWLEDGE_WEB/blood/web/static"
+pub const PORT: u16 = 3170
+
+fn get(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+}
+
+fn str_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+fn keys_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Object { keys, .. } => {
+            for k in std.buf.view_of(keys) {
+                out.push(k.clone())
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn text(s: str) -> std.json.Value {
+    std.json.Value.Str { value: s.clone() }
+}
+
+fn list(xs: Vec<std.json.Value>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new()
+    for x in xs {
+        std.buf.push(mut b, x.clone())
+    }
+    std.json.Value.List { items: b }
+}
+
+fn object(ks: Vec<str>, vs: Vec<std.json.Value>) -> std.json.Value {
+    let kb: buf<str> = std.buf.new()
+    let vb: buf<std.json.Value> = std.buf.new()
+    for i in 0..ks.len() {
+        std.buf.push(mut kb, ks[i].clone())
+        std.buf.push(mut vb, vs[i].clone())
+    }
+    std.json.Value.Object { keys: kb, values: vb }
+}
+
+// The source a concept came from: the part of `added_for` before the unit.
+fn source_of(added_for: str) -> str {
+    let slash = added_for.find("/") ?? added_for.len()
+    added_for[0..slash].clone()
+}
+
+// {nodes: [{id, name, def, tags, src, ref: {title, url, source}, known}], edges: [[a, b]] (a rests on b), sources, units}
+pub fn compact(tree: std.json.Value) -> std.json.Value {
+    let nodes = get(tree, "nodes")
+    let known = get(tree, "known")
+    let out: Vec<std.json.Value> = []
+    for k in keys_of(nodes) {
+        let n = get(nodes, k)
+        let r = get(n, "ref")
+        let tags: Vec<std.json.Value> = []
+        if n.get_view("tags") is .Some(ts) {
+            for i in 0..ts.len() {
+                if ts.at_view(i) is .Some(t) {
+                    tags.push(t.to_owned())
+                }
+            }
+        }
+        let facets: Vec<std.json.Value> = []
+        if n.get_view("facets") is .Some(fs) {
+            for i in 0..fs.len() {
+                if fs.at_view(i) is .Some(f) {
+                    facets.push(text(str_of(f.to_owned(), "name")))
+                }
+            }
+        }
+        out.push(object(["id", "name", "def", "tags", "src", "ref", "known", "facets"], [
+            text(k), text(str_of(n, "name")), text(str_of(n, "definition")), list(tags), text(source_of(str_of(n, "added_for"))),
+            if r.is_object() { object(["title", "url", "source"], [text(str_of(r, "title")), text(str_of(r, "url")), text(str_of(r, "source"))]) } else { std.json.Value.Null },
+            std.json.Value.Bool { value: known.get_view(k) is .Some(_) }, list(facets),
+        ]))
+    }
+    let edges: Vec<std.json.Value> = []
+    if tree.get_view("edges") is .Some(es) {
+        for i in 0..es.len() {
+            if es.at_view(i) is .Some(e) {
+                let e2 = e.to_owned()
+                let kind = if e2.at_view(2) is .Some(x) { x.as_str() ?? "" } else { "" }
+                if kind == "needs" {
+                    let a = if e2.at_view(0) is .Some(x) { x.as_str() ?? "" } else { "" }
+                    let b = if e2.at_view(1) is .Some(x) { x.as_str() ?? "" } else { "" }
+                    edges.push(list([text(a), text(b)]))
+                }
+            }
+        }
+    }
+    // Units per source, for counts.
+    let units: Vec<std.json.Value> = []
+    for t in keys_of(get(tree, "targets")) {
+        units.push(text(t))
+    }
+    object(["nodes", "edges", "units"], [list(out), list(edges), list(units)])
+}
+
+fn content_type(name: str) -> str {
+    if name.ends_with(".html") { "text/html; charset=utf-8" }
+    else if name.ends_with(".css") { "text/css; charset=utf-8" }
+    else if name.ends_with(".js") { "text/javascript; charset=utf-8" }
+    else if name.ends_with(".wasm") { "application/wasm" }
+    else if name.ends_with(".svg") { "image/svg+xml" }
+    else if name.ends_with(".woff2") { "font/woff2" }
+    else { "application/octet-stream" }
+}
+
+// Only plain file names inside static/: letters, digits, dot, dash, underscore; no leading dot.
+pub fn safe_name(name: str) -> bool {
+    if name.is_empty() || name.byte(0) == 46 {
+        return false
+    }
+    for i in 0..name.len() {
+        let b: u8 = name.byte(i)
+        let ok = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 46 || b == 45 || b == 95
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+fn file(name: str) -> http.Response needs { std.sys.Fs } {
+    if !safe_name(name) {
+        return http.Response.text(404, "not found\n")
+    }
+    let got: Option<Vec<u8>> = try std.sys.Fs.read("${STATIC}/${name}")
+    match got {
+        .Some(bytes) => http.Response.bytes(200, bytes).with_header("content-type", content_type(name)).with_header("cache-control", "no-store")
+        .None => http.Response.text(404, "not found\n")
+    }
+}
+
+fn tree_json() -> http.Response needs { std.sys.Fs } {
+    let body: Option<str> = try std.sys.Fs.read_text("${ROOT}/knowledge/tree/tree.json")
+    let .Some(t) = body else {
+        return http.Response.text(500, "the tree could not be read\n")
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(t)
+    let .Some(v) = parsed else {
+        return http.Response.text(500, "the tree is not JSON\n")
+    }
+    http.Response.text(200, compact(v).encode()).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
+}
+
+layer App.Tree: http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/static/{name}", 1)?
+        b.add(.Get, "/api/tree", 2)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) {
+            return answer
+        }
+        match req.route_id {
+            1 => file(req.param(0) ?? "")
+            2 => tree_json()
+            _ => file("index.html")
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App.Tree } {
+        std.sys.Stdio.eprintln("morphe (experiment): http://localhost:${PORT}")
+        http.serve(PORT)?
+    }
+}
+
+test "only plain file names are served" {
+    assert safe_name("app.js") && safe_name("graph.wasm")
+    assert !safe_name("../tree.json") && !safe_name(".env") && !safe_name("a/b") && !safe_name("")
+}

@@ -6,6 +6,8 @@ that MORPHE's Python pipeline calls, with Python's version kept as the fallback:
 
 - `neutral/`: finds a concept's neutral references (Wikipedia, Wikibooks, language references, specifications,
   encyclopedias) and reads their text, politely (one request a second per site, shared across processes).
+- `web/` and `graph/`: an experimental frontend (http://localhost:3170): a Blood server reading MORPHE's tree, and the
+  tree's layout compiled to WebAssembly for the page.
 - `claude/`: one turn with Claude through the signed-in `claude` CLI, every tool off, in a clean context.
 - `tree/`: places a unit's concepts on the prerequisite tree, folds concepts that share a reference, and checks it, writing
   the tree exactly as Python does.
@@ -138,3 +140,17 @@ the test passed first time, and the comparison with Python (every path: id, name
 node, joined and article-less terms, a repeated name, presets, a level of prerequisites, a new node reused by the next
 unit) gave **the same answers and a byte-identical tree on the first try**. The planner's port stops here: its
 orchestration is prompts, which stay in Python.
+
+**Frontend experiment: the tree** (`web/`, `graph/`, 2026-12-27). Philos's dark ground and vibrant palette, set in
+blood-lang.org's manner (lowercase condensed-mono heads, wide dark space, pill and segmented controls, thin bars). A Blood
+HTTP server (`web.exe`, port 3170) serves the page and `/api/tree` (a compact view of `knowledge/tree/tree.json`,
+read-only, 0.22 s); the layout runs in the browser from `graph.wasm` (30 KB): cycles found (Tarjan), levels from the
+ground up, crossings reduced by eight barycentre sweeps, and the walk of what a concept rests on or is built into.
+On the real tree: **0.9 ms** for 523 concepts on 17 levels, 0.1 ms for a walk. The page is plain HTML, CSS and one
+script on a canvas, no build step: edit, reload. Colour means something: cyan what the selected concept rests on, yellow
+what is built on it, green known, red diamonds the concepts on cycles, violet and pink the two sources. Console line at
+the foot (a concept's name, or fit, ground, known, src NAME, clear). Rounds: graph 2 (an untyped float), server 1 (it
+checked first time).
+
+Build: `blood build --release -o web.exe` in `web/`, and in `graph/`:
+`blood build graph --release --target wasm32-unknown-unknown --emit cdylib -o ../web/static/graph.wasm`.

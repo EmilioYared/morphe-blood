@@ -1,0 +1,256 @@
+namespace graph
+
+// The prerequisite tree's layout, run in the browser as WebAssembly (2026-12-27). The page hands over the concepts as
+// numbers 0..n and the links as pairs (a, b): a rests on b. Out come, per concept: its level (0 is the ground, what
+// rests on nothing), its place within the level (ordered so links cross less), and whether it sits on a cycle.
+
+fn adjacency(n: u64, edges: [u32], down: bool) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for _ in 0..n {
+        out.push([])
+    }
+    let pairs = edges.len() / 2
+    for e in 0..pairs {
+        let a = edges[2 * e].to_u64()
+        let b = edges[2 * e + 1].to_u64()
+        if a < n && b < n && a != b {
+            if down {
+                out[a].push(b)
+            } else {
+                out[b].push(a)
+            }
+        }
+    }
+    out
+}
+
+// Strongly connected groups (Tarjan): concepts in one group of two or more rest on each other.
+fn strong(v: u64, adj: Vec<Vec<u64>>, mut index: Vec<u64>, mut low: Vec<u64>, mut on: Vec<bool>, mut stack: Vec<u64>, mut comp: Vec<u64>, mut counter: u64, mut groups: u64) {
+    index[v] = counter
+    low[v] = counter
+    counter += 1
+    stack.push(v)
+    on[v] = true
+    for w in adj[v] {
+        if index[w] == std.u64.MAX {
+            strong(w, adj, mut index, mut low, mut on, mut stack, mut comp, mut counter, mut groups)
+            if low[w] < low[v] {
+                low[v] = low[w]
+            }
+        } else if on[w] && index[w] < low[v] {
+            low[v] = index[w]
+        }
+    }
+    if low[v] == index[v] {
+        loop {
+            let w = stack.pop() ?? v
+            on[w] = false
+            comp[w] = groups
+            if w == v {
+                break
+            }
+        }
+        groups += 1
+    }
+}
+
+pub struct Layout {
+    pub level: Vec<u64>
+    pub order: Vec<u64>
+    pub width: Vec<u64>
+    pub cycle: Vec<bool>
+    pub levels: u64
+}
+
+fn level_of(c: u64, cdown: Vec<Vec<u64>>, mut memo: Vec<u64>) -> u64 {
+    if memo[c] != std.u64.MAX {
+        return memo[c]
+    }
+    let best: u64 = 0
+    for d in cdown[c] {
+        let l = level_of(d, cdown, mut memo) + 1
+        if l > best {
+            best = l
+        }
+    }
+    memo[c] = best
+    best
+}
+
+pub fn layout(n: u64, edges: [u32], sweeps: u64) -> Layout {
+    let down = adjacency(n, edges, true)
+    let up = adjacency(n, edges, false)
+    // Cycles first, so every group can be given one level.
+    let index: Vec<u64> = []
+    let low: Vec<u64> = []
+    let on: Vec<bool> = []
+    let comp: Vec<u64> = []
+    for _ in 0..n {
+        index.push(std.u64.MAX)
+        low.push(0)
+        on.push(false)
+        comp.push(0)
+    }
+    let stack: Vec<u64> = []
+    let counter: u64 = 0
+    let groups: u64 = 0
+    for v in 0..n {
+        if index[v] == std.u64.MAX {
+            strong(v, down, mut index, mut low, mut on, mut stack, mut comp, mut counter, mut groups)
+        }
+    }
+    let size: Vec<u64> = []
+    let cdown: Vec<Vec<u64>> = []
+    for _ in 0..groups {
+        size.push(0)
+        cdown.push([])
+    }
+    for v in 0..n {
+        size[comp[v]] += 1
+        for w in down[v] {
+            if comp[w] != comp[v] {
+                cdown[comp[v]].push(comp[w])
+            }
+        }
+    }
+    // A level: one above the highest thing it rests on.
+    let memo: Vec<u64> = []
+    for _ in 0..groups {
+        memo.push(std.u64.MAX)
+    }
+    let level: Vec<u64> = []
+    let cycle: Vec<bool> = []
+    let levels: u64 = 0
+    for v in 0..n {
+        let l = level_of(comp[v], cdown, mut memo)
+        level.push(l)
+        cycle.push(size[comp[v]] > 1)
+        if l + 1 > levels {
+            levels = l + 1
+        }
+    }
+    // Each level in id order, then sweeps that move a concept toward the mean place of its neighbours.
+    let rows: Vec<Vec<u64>> = []
+    for _ in 0..levels {
+        rows.push([])
+    }
+    for v in 0..n {
+        rows[level[v]].push(v)
+    }
+    let order: Vec<u64> = []
+    let width: Vec<u64> = []
+    for _ in 0..n {
+        order.push(0)
+        width.push(0)
+    }
+    for r in 0..levels {
+        for i in 0..rows[r].len() {
+            order[rows[r][i]] = i
+        }
+    }
+    let pos: Vec<f64> = []
+    for _ in 0..n {
+        pos.push(0.0)
+    }
+    for s in 0..sweeps {
+        let rising = s % 2 == 0
+        for step in 0..levels {
+            let r = if rising { step } else { levels - 1 - step }
+            let row = rows[r].clone()
+            let key: Vec<f64> = []
+            for v in row {
+                let around = if rising { down[v].clone() } else { up[v].clone() }
+                let sum: f64 = 0.0
+                let count: f64 = 0.0
+                for w in around {
+                    // the neighbour's place as a share of its own level's width, so wide and narrow levels compare
+                    let wr = rows[level[w]].len().to_f64()
+                    sum += (order[w].to_f64() + 0.5) / wr
+                    count += 1.0
+                }
+                let own = (order[v].to_f64() + 0.5) / row.len().to_f64()
+                key.push(if count > 0.0 { sum / count } else { own })
+            }
+            let idx: Vec<u64> = []
+            for i in 0..row.len() {
+                idx.push(i)
+            }
+            idx.sort_by { a, b => if key[a] < key[b] { .Less } else if key[a] > key[b] { .Greater } else if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+            let next: Vec<u64> = []
+            for i in 0..idx.len() {
+                next.push(row[idx[i]])
+            }
+            for i in 0..next.len() {
+                order[next[i]] = i
+            }
+            rows[r] = next
+        }
+    }
+    for r in 0..levels {
+        for v in rows[r] {
+            width[v] = rows[r].len()
+        }
+    }
+    let _ = pos
+    Layout { level: level, order: order, width: width, cycle: cycle, levels: levels }
+}
+
+// Everything `start` rests on (down), or everything built on it (up), marked 1; returns how many.
+pub fn reach(n: u64, edges: [u32], start: u64, down: bool, mut mark: [u8]) -> u64 {
+    let adj = adjacency(n, edges, down)
+    for i in 0..mark.len() {
+        mark[i] = 0
+    }
+    if start >= n {
+        return 0
+    }
+    let todo: Vec<u64> = [start]
+    let count: u64 = 0
+    while !todo.is_empty() {
+        let v = todo.pop() ?? start
+        for w in adj[v] {
+            if mark[w] == 0 && w != start {
+                mark[w] = 1
+                count += 1
+                todo.push(w)
+            }
+        }
+    }
+    count
+}
+
+// For the page: per concept four numbers, level, place in the level, the level's width, 1 when on a cycle.
+@export("layout")
+pub fn layout_export(n: u32, edges: [u32], mut out: [f32]) -> u32 {
+    let l = layout(n.to_u64(), edges, 8)
+    for v in 0..n.to_u64() {
+        if 4 * v + 3 < out.len() {
+            out[4 * v] = l.level[v].to_f32()
+            out[4 * v + 1] = l.order[v].to_f32()
+            out[4 * v + 2] = l.width[v].to_f32()
+            out[4 * v + 3] = if l.cycle[v] { 1.0 } else { 0.0 }
+        }
+    }
+    l.levels.to_u32()
+}
+
+@export("reach")
+pub fn reach_export(n: u32, edges: [u32], start: u32, down: u32, mut mark: [u8]) -> u32 {
+    reach(n.to_u64(), edges, start.to_u64(), down != 0, mut mark).to_u32()
+}
+
+test "levels rise from the ground and a cycle is found" {
+    // 0 rests on 1, 1 on 2; 3 and 4 rest on each other; 4 rests on 2
+    let edges: Vec<u32> = [0, 1, 1, 2, 3, 4, 4, 3, 4, 2]
+    let l = layout(5, edges.slice(0, edges.len()), 4)
+    assert l.level[2] == 0 && l.level[1] == 1 && l.level[0] == 2
+    assert l.cycle[3] && l.cycle[4] && !l.cycle[0]
+    assert l.level[3] == l.level[4] && l.level[3] == 1
+}
+
+test "what a concept rests on is reached" {
+    let edges: Vec<u32> = [0, 1, 1, 2, 3, 2]
+    let mark: Vec<u8> = [0, 0, 0, 0]
+    assert reach(4, edges.slice(0, edges.len()), 0, true, mut mark.slice_mut(0, 4)) == 2
+    assert mark[1] == 1 && mark[2] == 1 && mark[3] == 0
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>morphe · tree</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..100,300..700&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <filter id="stamp"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="1.6"/></filter>
+</svg>
+<div class="app">
+  <header class="bar">
+    <h1 class="mark">morphe<span>/tree</span></h1>
+    <div class="stats" id="stats"></div>
+    <div class="seg" id="sources" role="group" aria-label="sources"></div>
+  </header>
+  <main class="stage">
+    <canvas id="tree" aria-label="the prerequisite tree"></canvas>
+    <div class="legend" aria-hidden="true">
+      <span><i class="dot c-cyan"></i>rests on</span>
+      <span><i class="dot c-yellow"></i>built on it</span>
+      <span><i class="dot c-green"></i>known</span>
+      <span><i class="dot c-red diamond"></i>on a cycle</span>
+    </div>
+    <div class="hint" id="hint"></div>
+  </main>
+  <aside class="pane" id="pane"></aside>
+  <footer class="console">
+    <ul class="suggest" id="suggest" role="listbox"></ul>
+    <label class="prompt" for="cmd">&gt;</label>
+    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="a concept, or: fit · ground · known · src inria · clear">
+    <span class="keys"><kbd>/</kbd> type <kbd>esc</kbd> clear <kbd>drag</kbd> move <kbd>wheel</kbd> zoom</span>
+  </footer>
+</div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
