@@ -1,0 +1,447 @@
+namespace tree
+
+// The prerequisite tree's whole-file logic (services/ingest/pipeline/prereq.py), in Blood (2026-12-27):
+// `check` (its integrity) and `fold` (nodes sharing a neutral reference become one). The tree is knowledge/tree/tree.json:
+// {books, decisions, edges: [[a, b, kind]], known: {id: at}, nodes: {id: node}, targets: {unit: {needs, rests_on, ...}}}.
+
+// Lower case, every run of anything but a-z and 0-9 one space, trimmed (prereq.norm).
+pub fn norm(name: str) -> str {
+    let low = std.text.lower(name)
+    let out = ""
+    let gap = false
+    for i in 0..low.len() {
+        let b: u8 = low.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) {
+            if gap && !out.is_empty() {
+                out.push(" ")
+            }
+            gap = false
+            out.push(low[i..i + 1])
+        } else {
+            gap = true
+        }
+    }
+    out
+}
+
+pub fn num(id: str) -> u64 {
+    if id.len() < 2 {
+        return 0
+    }
+    std.num.parse_u64(id[1..id.len()]) catch { _ => 0 }
+}
+
+pub struct Edge {
+    pub a: str
+    pub b: str
+    pub kind: str
+}
+
+pub fn edges_of(root: std.json.Value) -> Vec<Edge> {
+    let out: Vec<Edge> = []
+    if root.get_view("edges") is .Some(es) {
+        for i in 0..es.len() {
+            if es.at_view(i) is .Some(e) {
+                let parts: Vec<str> = []
+                for j in 0..e.len() {
+                    if e.at_view(j) is .Some(x) {
+                        parts.push(x.as_str() ?? "")
+                    }
+                }
+                if parts.len() == 3 {
+                    out.push(Edge { a: parts[0].clone(), b: parts[1].clone(), kind: parts[2].clone() })
+                }
+            }
+        }
+    }
+    out
+}
+
+// --- check: edges between nodes that exist, no cycle through `needs`, units resting on nodes that exist.
+
+fn index(mut at: Map<str, u64>, mut names: Vec<str>, id: str) -> u64 {
+    if at.lookup(id) is .Some(i) {
+        return i
+    }
+    let i = names.len()
+    at.insert(id.clone(), i)
+    names.push(id.clone())
+    i
+}
+
+fn visit(x: u64, path: Vec<u64>, mut state: Vec<u8>, needs: Vec<Vec<u64>>, names: Vec<str>, mut problems: Vec<str>) {
+    state[x] = 1
+    for y in needs[x] {
+        if state[y] == 1 {
+            let parts: Vec<str> = []
+            for p in path {
+                parts.push(names[p].clone())
+            }
+            parts.push(names[x].clone())
+            parts.push(names[y].clone())
+            problems.push("cycle: ${std.text.join(parts, " -> ")}")
+        } else if state[y] == 0 {
+            let next = path.clone()
+            next.push(x)
+            visit(y, next, mut state, needs, names, mut problems)
+        }
+    }
+    state[x] = 2
+}
+
+pub fn check(root: std.json.Value) -> Vec<str> {
+    let problems: Vec<str> = []
+    let ids: Vec<str> = []
+    if root.get_view("nodes") is .Some(nodes) {
+        ids = keys_of(nodes)
+    }
+    let present: Map<str, u64> = Map.new()
+    for i in 0..ids.len() {
+        present.insert(ids[i].clone(), i)
+    }
+    let at: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    for id in ids {
+        let _ = index(mut at, mut names, id)
+    }
+    let pairs: Vec<(u64, u64)> = []
+    for e in edges_of(root) {
+        if present.lookup(e.a) is .None || present.lookup(e.b) is .None {
+            problems.push("edge ${e.a} -> ${e.b} joins a node that does not exist")
+        }
+        if e.kind == "needs" {
+            let a = index(mut at, mut names, e.a)
+            let b = index(mut at, mut names, e.b)
+            pairs.push((a, b))
+        }
+    }
+    let needs: Vec<Vec<u64>> = []
+    let state: Vec<u8> = []
+    for _ in 0..names.len() {
+        needs.push([])
+        state.push(0)
+    }
+    for p in pairs {
+        needs[p.0].push(p.1)
+    }
+    for i in 0..ids.len() {
+        if state[i] == 0 {
+            visit(i, [], mut state, needs, names, mut problems)
+        }
+    }
+    if root.get_view("targets") is .Some(targets) {
+        for t in keys_of(targets) {
+            if targets.get_view(t) is .Some(rec) {
+                for n in strs_of(rec, "needs") {
+                    if present.lookup(n) is .None {
+                        problems.push("${t} needs ${n}, which is not a node")
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+// --- fold: nodes that share a neutral reference are one concept (prereq.fold_same_ref).
+
+pub struct Folded {
+    pub from: str
+    pub name: str
+    pub into: str
+    pub into_name: str
+    pub ref_: str
+}
+
+pub struct Fold {
+    pub rows: Vec<Folded>
+    pub tree: std.json.Value
+}
+
+// The reference a node is grouped by, "source<TAB>title in lower case" (its `ref`, else its Wikipedia article), or "".
+fn ref_key(n: std.json.Value) -> str {
+    if n.get_view("ref") is .Some(r) {
+        if r.len() > 0 {
+            return "${str_of(r, "source")}\t${std.text.lower(str_of(r, "title"))}"
+        }
+    }
+    if n.get_view("wiki") is .Some(w) {
+        let t = str_of(w, "title")
+        if !t.is_empty() {
+            return "wikipedia\t${std.text.lower(t)}"
+        }
+    }
+    ""
+}
+
+// It is taught by its own lesson or stand-in.
+fn has_lesson(n: std.json.Value) -> bool {
+    if n.get_view("anchors") is .Some(xs) {
+        for i in 0..xs.len() {
+            if xs.at_view(i) is .Some(a) {
+                let kind = str_of(a, "kind")
+                if (kind == "lesson" || kind == "standin") && !str_of(a, "part").is_empty() {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_id(xs: Vec<str>, x: str) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    false
+}
+
+// Smallest is kept: one with its own lesson, then one named as the article, then the oldest.
+fn rank(lesson: bool, named: bool, id: u64) -> u64 {
+    (if lesson { 0 } else { 1 << 62 }) + (if named { 0 } else { 1 << 61 }) + id
+}
+
+// A unit's list with every folded id pointing at its keeper, duplicates dropped (.None when none is folded).
+fn remap(xs: Vec<str>, into: Map<str, str>) -> Option<Vec<str>> {
+    let touched = false
+    for x in xs {
+        if into.lookup(x) is .Some(_) {
+            touched = true
+        }
+    }
+    if !touched {
+        return .None
+    }
+    let out: Vec<str> = []
+    let seen: Map<str, u64> = Map.new()
+    for x in xs {
+        let y = into.lookup(x) ?? x.clone()
+        if seen.lookup(y) is .None {
+            seen.insert(y.clone(), 0)
+            out.push(y)
+        }
+    }
+    .Some(out)
+}
+
+fn cmp_edge(x: Edge, y: Edge) -> Ordering {
+    let a = cmp_str(x.a, y.a)
+    if a != .Equal {
+        return a
+    }
+    let b = cmp_str(x.b, y.b)
+    if b != .Equal {
+        return b
+    }
+    cmp_str(x.kind, y.kind)
+}
+
+pub fn row(r: Folded) -> std.json.Value {
+    object(["from", "name", "into", "into_name", "ref"], [text(r.from), text(r.name), text(r.into), text(r.into_name), text(r.ref_)])
+}
+
+pub fn fold(root: std.json.Value, held: Vec<str>, at: str) -> Fold {
+    let nodes = get(root, "nodes")
+    let ids = keys_of(nodes)
+    let held_now: Map<str, u64> = Map.new()
+    for h in held {
+        held_now.insert(h.clone(), 0)
+    }
+    // Groups in the order they first appear, each its node ids in the tree's order.
+    let group_at: Map<str, u64> = Map.new()
+    let group_keys: Vec<str> = []
+    let groups: Vec<Vec<str>> = []
+    for id in ids {
+        let key = ref_key(get(nodes, id))
+        if key.is_empty() {
+            continue
+        }
+        if group_at.lookup(key) is .Some(g) {
+            groups[g].push(id.clone())
+        } else {
+            group_at.insert(key.clone(), groups.len())
+            group_keys.push(key.clone())
+            groups.push([id.clone()])
+        }
+    }
+    let rows: Vec<Folded> = []
+    let into: Map<str, str> = Map.new()
+    let facets: Map<str, Vec<str>> = Map.new()
+    let known_add: Vec<str> = []
+    for g in 0..groups.len() {
+        if groups[g].len() < 2 {
+            continue
+        }
+        let tab = group_keys[g].find("\t") ?? 0
+        let source = group_keys[g][0..tab].clone()
+        let title = group_keys[g][tab + 1..group_keys[g].len()].clone()
+        let keep = groups[g][0].clone()
+        let best: u64 = std.u64.MAX
+        for k in groups[g] {
+            let n = get(nodes, k)
+            let r = rank(has_lesson(n), norm(str_of(n, "name")) == norm(title), num(k))
+            if r < best {
+                best = r
+                keep = k.clone()
+            }
+        }
+        let keep_name = str_of(get(nodes, keep), "name")
+        for k in groups[g] {
+            if k == keep {
+                continue
+            }
+            let n = get(nodes, k)
+            rows.push(Folded { from: k.clone(), name: str_of(n, "name"), into: keep.clone(), into_name: keep_name.clone(), ref_: "${source}: ${title}" })
+            into.insert(k.clone(), keep.clone())
+            let fl = (facets.lookup(keep) ?? []).clone()
+            fl.push(k.clone())
+            facets.insert(keep.clone(), fl)
+            if held_now.lookup(k) is .Some(_) && held_now.lookup(keep) is .None {
+                known_add.push(keep.clone())
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Fold { rows: rows, tree: root.clone() }
+    }
+    // Nodes: the folded gone, each keeper with the folded as facets (one per name).
+    let nk: Vec<str> = []
+    let nv: Vec<std.json.Value> = []
+    for id in ids {
+        if into.lookup(id) is .Some(_) {
+            continue
+        }
+        let n = get(nodes, id)
+        nk.push(id.clone())
+        if facets.lookup(id) is .Some(fs) {
+            let items: Vec<std.json.Value> = []
+            let names: Map<str, u64> = Map.new()
+            if n.get_view("facets") is .Some(old) {
+                for i in 0..old.len() {
+                    if old.at_view(i) is .Some(f) {
+                        names.insert(norm(str_of(f, "name")), 0)
+                        items.push(f.to_owned())
+                    }
+                }
+            }
+            for k in fs {
+                let m = get(nodes, k)
+                let nm = norm(str_of(m, "name"))
+                if names.lookup(nm) is .None {
+                    names.insert(nm, 0)
+                    let name_v = get(m, "name")
+                    let def_v = get(m, "definition")
+                    let anchors_v = get(m, "anchors")
+                    items.push(object(["id", "name", "definition", "anchors"], [text(k), name_v, def_v, anchors_v]))
+                }
+            }
+            nv.push(with_member(n, "facets", list(items)))
+        } else {
+            nv.push(n)
+        }
+    }
+    // Edges: pointing at the keepers, no node needing itself, sorted and unique (prereq.save).
+    let es: Vec<Edge> = []
+    for e in edges_of(root) {
+        let a = into.lookup(e.a) ?? e.a.clone()
+        let b = into.lookup(e.b) ?? e.b.clone()
+        if a != b {
+            es.push(Edge { a: a, b: b, kind: e.kind.clone() })
+        }
+    }
+    es.sort_by { x, y => cmp_edge(x, y) }
+    let ev: Vec<std.json.Value> = []
+    for i in 0..es.len() {
+        if i > 0 && cmp_edge(es[i], es[i - 1]) == .Equal {
+            continue
+        }
+        ev.push(list_of([es[i].a.clone(), es[i].b.clone(), es[i].kind.clone()]))
+    }
+    // Units: their lists pointing at the keepers.
+    let targets = get(root, "targets")
+    let tk: Vec<str> = []
+    let tv: Vec<std.json.Value> = []
+    for t in keys_of(targets) {
+        let rec = get(targets, t)
+        for key in ["needs", "rests_on", "teaches"] {
+            if rec.get_view(key) is .Some(_) {
+                if remap(strs_of(rec, key), into) is .Some(xs) {
+                    rec = with_member(rec, key, list_of(xs))
+                }
+            }
+        }
+        let kept = get(rec, "kept")
+        if kept.get_view("concepts") is .Some(_) {
+            if remap(strs_of(kept, "concepts"), into) is .Some(xs) {
+                rec = with_member(rec, "kept", with_member(kept, "concepts", list_of(xs)))
+            }
+        }
+        tk.push(t.clone())
+        tv.push(rec)
+    }
+    // Known: the folded gone; a keeper held through a folded node is held from now.
+    let known = if root.get_view("known") is .Some(k) { k.to_owned() } else { object([], []) }
+    let kk: Vec<str> = []
+    let kv: Vec<std.json.Value> = []
+    let have: Map<str, u64> = Map.new()
+    for k in keys_of(known) {
+        if into.lookup(k) is .Some(_) {
+            continue
+        }
+        have.insert(k.clone(), 0)
+        kk.push(k.clone())
+        let added = has_id(known_add, k)
+        kv.push(if added { text(at) } else { get(known, k) })
+    }
+    for k in known_add {
+        if have.lookup(k) is .None {
+            have.insert(k.clone(), 0)
+            kk.push(k.clone())
+            kv.push(text(at))
+        }
+    }
+    // The decision, kept with the others.
+    let fv: Vec<std.json.Value> = []
+    for r in rows {
+        fv.push(row(r))
+    }
+    let decisions: Vec<std.json.Value> = []
+    if root.get_view("decisions") is .Some(ds) {
+        for i in 0..ds.len() {
+            if ds.at_view(i) is .Some(d) {
+                decisions.push(d.to_owned())
+            }
+        }
+    }
+    decisions.push(object(["kind", "at", "folded"], [text("fold_same_ref"), text(at), list(fv)]))
+    let out = root.clone()
+    out = with_member(out, "nodes", object(nk, nv))
+    out = with_member(out, "edges", list(ev))
+    out = with_member(out, "targets", object(tk, tv))
+    if root.get_view("known") is .Some(_) || !known_add.is_empty() {
+        out = with_member(out, "known", object(kk, kv))
+    }
+    out = with_member(out, "decisions", list(decisions))
+    Fold { rows: rows, tree: out }
+}
+
+test "names compare as prereq.norm does" {
+    assert norm("  Binary-heap (data structure) ") == "binary heap data structure"
+    assert num("T123") == 123
+}
+
+test "two nodes on one article become one, the one with a lesson kept" {
+    let src = r#"{"nodes": {"T1": {"name": "Heap", "definition": "d1", "anchors": [], "ref": {"source": "wikipedia", "title": "Binary heap"}},
+                  "T2": {"name": "Binary heap", "definition": "d2", "anchors": [{"kind": "lesson", "part": "001"}], "ref": {"source": "wikipedia", "title": "Binary heap"}},
+                  "T3": {"name": "Tree", "definition": "d3", "anchors": []}},
+        "edges": [["T3", "T1", "needs"], ["T2", "T1", "needs"]], "targets": {"u": {"needs": ["T1", "T2", "T3"]}}, "known": {"T1": "then"}, "decisions": []}"#
+    let root = std.json.Value.parse(src) catch { _ => std.json.Value.Null }
+    let done = fold(root, ["T1"], "now")
+    assert done.rows.len() == 1
+    assert done.rows[0].from == "T1" && done.rows[0].into == "T2"
+    assert check(done.tree).is_empty()
+    assert strs_of(get(get(done.tree, "targets"), "u"), "needs") == ["T2", "T3"]
+    assert str_of(get(done.tree, "known"), "T2") == "now"
+}

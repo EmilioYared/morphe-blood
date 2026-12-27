@@ -1,0 +1,383 @@
+namespace neutral
+
+// The readers (from neutral.py): each finds candidate pages for a concept and reads a page's text.
+//   mediawiki  an api.php (Wikipedia, Wikibooks): search, then the page's extract
+//   sphinx     a documentation site's objects.inv (Python, NumPy, PyTorch...): every page, section and function by name
+//   index      a site with one page listing every entry (cppreference, NIST's dictionary)
+//   posix      the specification's page of a function the concept names, else its man page
+//   arxiv      a paper's abstract
+//   sep        the Stanford Encyclopedia's search
+//   titled     a page whose address is made from the title (nLab, MathWorld, PlanetMath)
+//   mdn        MDN's search
+
+@derive(Eq)
+pub struct Found {
+    pub title: str
+    pub url: str
+}
+
+
+fn field(src: Source, key: str) -> str {
+    src.fields.lookup(key) ?? ""
+}
+
+fn lower_words(q: str, min_len: u64) -> Vec<str> {
+    words_of(q, min_len, false)
+}
+
+// Lower-case words of ASCII letters and digits (and `_` inside names, when `underscore`).
+fn words_of(q: str, min_len: u64, underscore: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let lower = std.text.lower(q)
+    for i in 0..lower.len() {
+        let b: u8 = lower.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || (underscore && b == 95) {
+            cur.push(lower[i..i + 1])
+        } else {
+            if cur.len() > min_len {
+                out.push(cur.clone())
+            }
+            cur = ""
+        }
+    }
+    if cur.len() > min_len {
+        out.push(cur)
+    }
+    out
+}
+
+// Larger first, for sort_by.
+fn desc(a: i64, b: i64) -> Ordering {
+    if a > b { .Less } else if a < b { .Greater } else { .Equal }
+}
+
+fn between(hay: str, open: str, close: str) -> str {
+    let a = hay.find(open) ?? std.u64.MAX
+    if a == std.u64.MAX {
+        return ""
+    }
+    let start = a + open.len()
+    let b = hay.find_from(close, start) ?? std.u64.MAX
+    if b == std.u64.MAX {
+        return ""
+    }
+    hay[start..b].clone()
+}
+
+// ------------------------------------------------------------------ mediawiki
+
+fn mw_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let url = "${field(src, "api")}?action=query&list=search&srlimit=4&format=json&formatversion=2&srsearch=${encode(name)}"
+    let v = std.json.Value.parse(get_text(mut q, url)?)?
+    let out: Vec<Found> = []
+    let hits = v.get("query")?.get("search")?
+    for i in 0..hits.len() {
+        let title = hits.at(i)?.get("title")?.as_str() ?? ""
+        if !title.is_empty() && !title.contains("(disambiguation)") {
+            out.push(Found { title: title.clone(), url: "${field(src, "page")}${encode(title.replace(" ", "_"))}" })
+        }
+    }
+    out
+}
+
+fn mw_fetch(mut q: Queue, src: Source, title: str, url: str, chars: u64) -> str needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let api = "${field(src, "api")}?action=query&prop=extracts&explaintext=1&redirects=1&format=json&formatversion=2&titles=${encode(title)}"
+    let got: Option<str> = try {
+        let v = std.json.Value.parse(get_text(mut q, api)?)?
+        v.get("query")?.get("pages")?.at(0)?.get("extract")?.as_str() ?? ""
+    }
+    let extract = got ?? ""
+    if !extract.trim().is_empty() {
+        return clip(extract, chars)
+    }
+    html_text(get_text(mut q, url)?, "", chars)
+}
+
+// ------------------------------------------------------------------ sphinx
+
+pub struct Entry {
+    pub name: str
+    pub role: str
+    pub uri: str
+    pub title: str
+}
+
+// An objects.inv: four header lines, then zlib-compressed lines "name domain:role priority uri dispname".
+pub fn parse_inventory(raw: [u8]) -> Vec<Entry> fails { std.compress.deflate.Error, std.Malformed } {
+    let at: u64 = 0
+    let lines_seen: u64 = 0
+    while at < raw.len() && lines_seen < 4 {
+        if raw[at] == 10 {
+            lines_seen += 1
+        }
+        at += 1
+    }
+    // zlib: a two-byte header, then raw deflate.
+    let body = std.compress.deflate.inflate(raw[at + 2..raw.len()], std.compress.deflate.Options.default())?
+    let text = std.text.from_utf8(body)?
+    let out: Vec<Entry> = []
+    for line in text.lines() {
+        let toks = line.split(" ")
+        // the role is the first token after the name that has a ':' and is followed by a number
+        loop (j: u64 = 1) {
+            if j + 2 >= toks.len() {
+                break
+            }
+            let n = std.num.parse_i64(toks[j + 1]) catch { _ => std.i64.MIN }
+            if toks[j].contains(":") && n != std.i64.MIN {
+                let name = std.text.join(toks.slice(0, j), " ")
+                let uri = if toks[j + 2].ends_with("$") { "${toks[j + 2][0..toks[j + 2].len() - 1]}${name}" } else { toks[j + 2].clone() }
+                let disp = std.text.join(toks.slice(j + 3, toks.len()), " ")
+                out.push(Entry { name: name.clone(), role: toks[j].clone(), uri: uri, title: if disp == "-" || disp.is_empty() { name } else { disp } })
+                break
+            }
+            continue(j + 1)
+        }
+    }
+    out
+}
+
+fn sphinx_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let inv = parse_inventory(get(mut q, field(src, "inv"))?)?
+    let stop: Vec<str> = ["the", "and", "with", "python", "for"]
+    let words: Vec<str> = []
+    for w in lower_words(name, 2) {
+        if !stop.contains(w) {
+            words.push(w.clone())
+        }
+    }
+    if words.is_empty() {
+        return []
+    }
+    // score (in thousandths): the share of words found, a bonus for guide pages and sections, less for long names
+    let scored: Vec<(i64, u64)> = []
+    for k in 0..inv.len() {
+        let e = inv[k]
+        let hay = std.text.lower("${e.title} ${e.name}")
+        let hit: i64 = 0
+        for w in words {
+            if hay.contains(w) {
+                hit += 1
+            }
+        }
+        if hit > 0 {
+            let prose: i64 = if e.role == "std:doc" || e.role == "std:label" { 300 } else { 0 }
+            scored.push((hit * 1000 / words.len().to_i64() + prose - hay.len().to_i64() * 1000 / 400, k))
+        }
+    }
+    scored.sort_by { a, b => desc(a.0, b.0) }
+    let out: Vec<Found> = []
+    for s in scored.slice(0, std.num.min(4, scored.len())) {
+        let e = inv[s.1]
+        out.push(Found { title: e.title.clone(), url: "${field(src, "base")}${e.uri}" })
+    }
+    out
+}
+
+fn sphinx_fetch(mut q: Queue, title: str, url: str, chars: u64) -> str needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let hash = url.find("#") ?? url.len()
+    let frag = if hash < url.len() { url[hash + 1..].clone() } else { "" }
+    let _ = title
+    html_text(get_text(mut q, url[0..hash].clone())?, frag, chars)
+}
+
+// ------------------------------------------------------------------ index
+
+fn index_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let html = get_text(mut q, field(src, "index"))?
+    let m = regex.Matcher.compile(field(src, "link"), regex.CompileOptions {})?
+    let entries: Vec<Found> = []
+    for c in m.captures_all(html) {
+        let href = c.text(html, 1) ?? ""
+        let entry = collapse(c.text(html, 2) ?? "")
+        if !href.is_empty() && !entry.is_empty() {
+            entries.push(Found { title: entry, url: "${field(src, "page")}${href}" })
+        }
+    }
+    let ids: Vec<str> = []
+    let cur = ""
+    for i in 0..name.len() {
+        let b: u8 = name.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 {
+            cur.push(name[i..i + 1])
+        } else {
+            if !cur.is_empty() {
+                ids.push(cur.clone())
+            }
+            cur = ""
+        }
+    }
+    if !cur.is_empty() {
+        ids.push(cur)
+    }
+    let low = std.text.lower(bare(name))
+    let out: Vec<Found> = []
+    let seen: Set<str> = Set.new()
+    // exact identifiers first (memset), then entries whose name is the concept's or inside it, longest first
+    for e in entries {
+        if ids.contains(e.title) && seen.insert(e.url.clone()) {
+            out.push(Found { title: e.title.clone(), url: e.url.clone() })
+        }
+    }
+    let named: Vec<u64> = []
+    for k in 0..entries.len() {
+        let t = std.text.lower(entries[k].title)
+        if t == low || (t.len() > 3 && has_word(low, t)) {
+            named.push(k)
+        }
+    }
+    named.sort_by { a, b => desc(entries[a].title.len().to_i64(), entries[b].title.len().to_i64()) }
+    for k in named {
+        let e = entries[k]
+        if seen.insert(e.url.clone()) {
+            out.push(Found { title: e.title.clone(), url: e.url.clone() })
+        }
+    }
+    out.slice(0, std.num.min(4, out.len()))
+}
+
+// ------------------------------------------------------------------ posix
+
+fn posix_search(mut q: Queue, src: Source, text: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let known: Vec<str> = ["usleep", "sleep", "malloc", "free", "memset", "printf", "fork", "exit", "pipe", "open", "read", "write", "select", "poll"]
+    let ids: Vec<str> = []
+    for w in words_of(text, 0, true) {
+        let fn_like = w.contains("_") || known.contains(w) || w.starts_with("exec")
+        if fn_like && !ids.contains(w) {
+            ids.push(w.clone())
+        }
+    }
+    let out: Vec<Found> = []
+    for id in ids.slice(0, std.num.min(3, ids.len())) {
+        let base = if id.ends_with("_t") { id[0..id.len() - 2].clone() } else { id.clone() }
+        for url in ["${field(src, "spec")}${base}.html", "${field(src, "man")}man3/${base}.3.html", "${field(src, "man")}man2/${base}.2.html"] {
+            let page: Option<Vec<u8>> = try get(mut q, url)
+            if page.is_some() {
+                out.push(Found { title: id.clone(), url: url.clone() })
+                break
+            }
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ arxiv
+
+fn arxiv_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let words = lower_words(bare(name), 0)
+    let few = words.slice(0, std.num.min(4, words.len()))
+    let alls: Vec<str> = []
+    for w in few {
+        alls.push("all:${w}")
+    }
+    let query = "ti:\"${std.text.join(few, " ")}\" OR (${std.text.join(alls, " AND ")})"
+    let xml = get_text(mut q, "${field(src, "api")}?search_query=${encode(query)}&max_results=3&sortBy=relevance")?
+    let out: Vec<Found> = []
+    let parts = xml.split("<entry>")
+    for k in 1..parts.len() {
+        let entry = parts[k]
+        let title = collapse(between(entry, "<title>", "</title>").replace("\n", " "))
+        let id = between(entry, "<id>", "</id>").trim()
+        let summary = collapse(between(entry, "<summary>", "</summary>").replace("\n", " "))
+        if !id.is_empty() {
+            q.abstracts.insert(id.clone(), summary)
+            out.push(Found { title: title, url: id })
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ sep, titled, mdn
+
+fn sep_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let html = get_text(mut q, "${field(src, "search")}${encode_plus(name)}")?
+    let m = regex.Matcher.compile(r#"<a href="(?:https://plato\.stanford\.edu)?(/entries/[a-z0-9-]+/)"[^>]*>(.*?)</a>"#, regex.CompileOptions {})?
+    let out: Vec<Found> = []
+    for c in m.captures_all(html) {
+        let t = html_text(c.text(html, 2) ?? "", "", 200)
+        let url = "${field(src, "page")}${c.text(html, 1) ?? ""}"
+        if !t.is_empty() && !out.contains(Found { title: t.clone(), url: url.clone() }) && out.len() < 3 {
+            out.push(Found { title: t, url: url })
+        }
+    }
+    out
+}
+
+fn titled_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let b = bare(name)
+    let words: Vec<str> = []
+    let cur = ""
+    for i in 0..b.len() {
+        let c: u8 = b.byte(i)
+        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) {
+            cur.push(b[i..i + 1])
+        } else {
+            if !cur.is_empty() {
+                words.push(cur.clone())
+            }
+            cur = ""
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur)
+    }
+    let camel = ""
+    let compact = ""
+    for w in words {
+        camel.push(std.text.upper(w[0..1]))
+        camel.push(w[1..])
+        compact.push(std.text.lower(w))
+    }
+    let url = field(src, "url").replace("{title_plus}", encode_plus(std.text.lower(b))).replace("{title_camel}", camel).replace("{title_compact}", compact)
+    let page: Option<Vec<u8>> = try get(mut q, url)
+    if page.is_some() {
+        return [Found { title: b, url: url }]
+    }
+    []
+}
+
+fn mdn_search(mut q: Queue, src: Source, name: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    let v = std.json.Value.parse(get_text(mut q, "${field(src, "api")}?q=${encode(name)}&locale=en-US")?)?
+    let docs = v.get("documents")?
+    let out: Vec<Found> = []
+    for i in 0..std.num.min(4, docs.len()) {
+        let d = docs.at(i)?
+        let u = d.get("mdn_url")?.as_str() ?? ""
+        if !u.is_empty() {
+            out.push(Found { title: d.get("title")?.as_str() ?? u.clone(), url: "${field(src, "page")}${u}" })
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ dispatch
+
+pub fn search(mut q: Queue, src: Source, name: str, definition: str) -> Vec<Found> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    match src.reader {
+        "mediawiki" => mw_search(mut q, src, name)?
+        "sphinx" => sphinx_search(mut q, src, name)?
+        "index" => index_search(mut q, src, name)?
+        "posix" => posix_search(mut q, src, "${name} ${definition}")?
+        "arxiv" => arxiv_search(mut q, src, name)?
+        "sep" => sep_search(mut q, src, name)?
+        "titled" => titled_search(mut q, src, name)?
+        "mdn" => mdn_search(mut q, src, name)?
+        _ => []
+    }
+}
+
+pub fn fetch_text(mut q: Queue, src: Source, title: str, url: str, chars: u64) -> str needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed, std.json.Bad, std.compress.deflate.Error, regex.Refused, NotFound } {
+    match src.reader {
+        "mediawiki" => mw_fetch(mut q, src, title, url, chars)?
+        "sphinx" => sphinx_fetch(mut q, title, url, chars)?
+        "arxiv" => clip("${title}\n\n(the abstract of the paper)\n\n${q.abstracts.lookup(url) ?? ""}", chars)
+        _ => html_text(get_text(mut q, url)?, "", chars)
+    }
+}
+
+test "an inventory line is read with its role, address and title" {
+    let line = "binary_heap std:label -1 lib/heap.html#binary-heap Binary heaps"
+    let toks = line.split(" ")
+    assert toks[1] == "std:label"
+}

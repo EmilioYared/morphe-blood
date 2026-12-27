@@ -1,0 +1,223 @@
+﻿namespace neutral
+
+// The neutral-source readers of MORPHE (services/ingest/pipeline/neutral.py), written again in Blood as a trial
+// (2026-12-27). The same command line and the same JSON as `neutral.options`:
+//
+//   neutral NAME [--tags a,b] [--definition TEXT] [--skip wikipedia] [--per N] [--chars N]
+//
+// prints every candidate the sources a concept routes to find for it: [{kind, source, source_name, title, url, text}].
+
+@derive(std.Json)
+pub struct Option_ {
+    pub kind: str
+    pub source: str
+    pub source_name: str
+    pub title: str
+    pub url: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct Fetched {
+    pub text: str
+}
+
+pub struct Ask {
+    pub name: str
+    pub definition: str
+    pub tags: Vec<str>
+    pub skip: Vec<str>
+    pub per_source: u64
+    pub chars: u64
+}
+
+pub fn parse_args(args: [str]) -> Ask {
+    let ask = Ask { name: "", definition: "", tags: [], skip: [], per_source: 2, chars: 400 }
+    loop (i: u64 = 0) {
+        if i >= args.len() {
+            break
+        }
+        let a = args[i]
+        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        if a == "--tags" {
+            for t in next.split(",") {
+                if !t.trim().is_empty() {
+                    ask.tags.push(t.trim())
+                }
+            }
+            continue(i + 2)
+        }
+        if a == "--skip" {
+            for t in next.split(",") {
+                if !t.trim().is_empty() {
+                    ask.skip.push(t.trim())
+                }
+            }
+            continue(i + 2)
+        }
+        if a == "--definition" {
+            ask.definition = next
+            continue(i + 2)
+        }
+        if a == "--per" {
+            ask.per_source = std.num.parse_u64(next) catch { _ => 2 }
+            continue(i + 2)
+        }
+        if a == "--chars" {
+            ask.chars = std.num.parse_u64(next) catch { _ => 400 }
+            continue(i + 2)
+        }
+        if ask.name.is_empty() {
+            ask.name = a.clone()
+        }
+        continue(i + 1)
+    }
+    ask
+}
+
+// What every source the concept routes to finds for it. A source that fails is passed over; at two failures it is
+// left out for the rest of the run.
+pub fn options(mut q: Queue, sources: [Source], ask: Ask) -> Vec<Option_> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock } {
+    let out: Vec<Option_> = []
+    let b = bare(ask.name)
+    for k in routed(sources, ask.name, ask.tags) {
+        let src = sources[k]
+        if ask.skip.contains(src.id) || (q.fails.lookup(src.id) ?? 0) >= 2 {
+            continue
+        }
+        let first: Option<Vec<Found>> = try search(mut q, src, ask.name, ask.definition)
+        let found = if first is .Some(f) && (!f.is_empty() || b == ask.name) {
+            f
+        } else if first.is_some() {
+            let again: Option<Vec<Found>> = try search(mut q, src, b, ask.definition)
+            again ?? []
+        } else {
+            let n = (q.fails.lookup(src.id) ?? 0) + 1
+            q.fails.insert(src.id.clone(), n)
+            std.sys.Stdio.eprintln("  ${src.id}: search failed${if n == 2 { "; left out for the rest of this run" } else { "" }}")
+            []
+        }
+        let pages: Set<str> = Set.new()
+        let kept: u64 = 0
+        for f in found {
+            if kept >= ask.per_source {
+                break
+            }
+            let page = f.url[0..(f.url.find("#") ?? f.url.len())].clone()
+            if !pages.insert(page) {
+                continue
+            }
+            let read: Option<str> = try fetch_text(mut q, src, f.title, f.url, std.num.max(ask.chars, 400))
+            let text = read ?? ""
+            if !text.trim().is_empty() {
+                out.push(Option_ { kind: "web", source: src.id.clone(), source_name: src.name.clone(), title: f.title.clone(), url: f.url.clone(), text: clip(text, ask.chars) })
+                kept += 1
+            }
+        }
+    }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { http.Client.Host } {
+        let args = std.os.args()
+        // `--fetch SOURCE TITLE URL [--chars N]`: the text of one reference, as {"text": ...} (empty when unreadable).
+        if args.len() >= 4 && args[0] == "--fetch" {
+            let chars = if args.len() >= 6 && args[4] == "--chars" { std.num.parse_u64(args[5]) catch { _ => 6000 } } else { 6000 }
+            let loaded: Option<Vec<Source>> = try load_registry()
+            let q = Queue.new()
+            let text = ""
+            for src in loaded ?? [] {
+                if src.id == args[1] {
+                    if src.reader == "arxiv" {
+                        let _: Option<Vec<Found>> = try search(mut q, src, args[2], "")
+                    }
+                    let got: Option<str> = try fetch_text(mut q, src, args[2], args[3], chars)
+                    text = got ?? ""
+                }
+            }
+            std.sys.Stdio.write_out("${std.json.encode(Fetched { text: text })}\n")?
+            return 0
+        }
+        // `--probe URL`: one request, what came back (for finding why a site fails).
+        if args.len() == 2 && args[0] == "--probe" {
+            let req = http.ClientRequest.get(args[1]).with_header("User-Agent", AGENT) catch { _ => http.ClientRequest.get(args[1]) }
+            let resp = http.Client.execute(req) catch { e => {
+                std.sys.Stdio.eprintln("request failed: ${e.describe()}")
+                return 1
+            } }
+            std.sys.Stdio.write_out("status ${resp.status}; encoding ${resp.header("content-encoding") ?? "-"}; type ${resp.header("content-type") ?? "-"}; ${resp.body.len()} bytes
+")?
+            return 0
+        }
+        // `--probe-mw NAME`: the Wikipedia search's steps one by one.
+        if args.len() == 2 && args[0] == "--probe-mw" {
+            let q = Queue.new()
+            let url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=4&format=json&formatversion=2&srsearch=${encode(args[1])}"
+            std.sys.Stdio.eprintln("url: ${url}")
+            let raw: Option<Vec<u8>> = try get(mut q, url)
+            std.sys.Stdio.eprintln("get: ${raw.is_some()}")
+            let bytes = raw ?? []
+            let text: Option<str> = try std.text.from_utf8(bytes)
+            std.sys.Stdio.eprintln("utf8: ${text.is_some()}")
+            let v: Option<std.json.Value> = try std.json.Value.parse(text ?? "")
+            std.sys.Stdio.eprintln("parse: ${v.is_some()}")
+            return 0
+        }
+        // `--probe-src ID`: what the registry says about one source.
+        if args.len() == 2 && args[0] == "--probe-src" {
+            let loaded: Option<Vec<Source>> = try load_registry()
+            for src in loaded ?? [] {
+                if src.id == args[1] {
+                    std.sys.Stdio.eprintln("reader ${src.reader}; api [${src.fields.lookup("api") ?? "?"}]; page [${src.fields.lookup("page") ?? "?"}]; subjects ${src.subjects.len()}")
+                }
+            }
+            return 0
+        }
+        // `--probe-search ID NAME`: the real search for one source, and the kind of failure if it fails.
+        if args.len() == 3 && args[0] == "--probe-search" {
+            let loaded: Option<Vec<Source>> = try load_registry()
+            let q = Queue.new()
+            for src in loaded ?? [] {
+                if src.id == args[1] {
+                    let said = try {
+                        let found = search(mut q, src, args[2], "")?
+                        "found ${found.len()}"
+                    } catch {
+                        std.NotFound { .. } => "NotFound"
+                        std.json.Bad { .. } => "json.Bad"
+                        std.Malformed { .. } => "Malformed"
+                        std.sys.IoError { .. } => "IoError"
+                        _ => "another failure (http, deflate, regex or cancelled)"
+                    }
+                    std.sys.Stdio.eprintln(said)
+                }
+            }
+            return 0
+        }
+        let ask = parse_args(args)
+        if ask.name.is_empty() {
+            std.sys.Stdio.eprintln("usage: neutral NAME [--tags a,b] [--definition TEXT] [--skip wikipedia] [--per N] [--chars N]")
+            return 2
+        }
+        let loaded: Option<Vec<Source>> = try load_registry()
+        let sources = loaded ?? []
+        if sources.is_empty() {
+            std.sys.Stdio.eprintln("the registry could not be read: ${REGISTRY}")
+            return 1
+        }
+        let q = Queue.new()
+        let got = options(mut q, sources, ask)
+        std.sys.Stdio.write_out("${std.json.encode(got)}\n")?
+        0
+    }
+}
+
+test "the command line is read" {
+    let ask = parse_args(["Binary heap", "--tags", "algorithms, data structures", "--skip", "wikipedia", "--per", "3"])
+    assert ask.name == "Binary heap"
+    assert ask.tags.len() == 2
+    assert ask.tags[1] == "data structures"
+    assert ask.skip[0] == "wikipedia"
+    assert ask.per_source == 3
+}

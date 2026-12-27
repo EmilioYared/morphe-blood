@@ -1,0 +1,221 @@
+namespace tree
+
+// The tree file is written exactly as Python writes it (prereq.save): json.dumps(x, indent=1, sort_keys=True,
+// ensure_ascii=False), lines ending in CRLF (Path.write_text on Windows). Either side can write it after the other.
+
+pub fn dumps(v: std.json.Value) -> str {
+    let out = ""
+    emit(v, 0, mut out)
+    // Newlines in text are escaped, so every real one is structure.
+    out.replace("\n", "\r\n")
+}
+
+fn indent(mut out: str, n: u64) {
+    out.push("\n")
+    for _ in 0..n {
+        out.push(" ")
+    }
+}
+
+// Bytewise, which for UTF-8 is code-point order: Python's sort of str keys.
+pub fn cmp_str(a: str, b: str) -> Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let x: u8 = a.byte(i)
+        let y: u8 = b.byte(i)
+        if x < y {
+            return .Less
+        }
+        if x > y {
+            return .Greater
+        }
+    }
+    if a.len() < b.len() { .Less } else if a.len() > b.len() { .Greater } else { .Equal }
+}
+
+fn quote(s: str, mut out: str) {
+    let hex = "0123456789abcdef"
+    let bs = "\\"
+    out.push("\"")
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34 || b == 92 || b < 32 {
+            out.push(s[start..i])
+            out.push(bs)
+            if b == 34 {
+                out.push("\"")
+            } else if b == 92 {
+                out.push(bs)
+            } else if b == 10 {
+                out.push("n")
+            } else if b == 13 {
+                out.push("r")
+            } else if b == 9 {
+                out.push("t")
+            } else if b == 8 {
+                out.push("b")
+            } else if b == 12 {
+                out.push("f")
+            } else {
+                out.push("u00")
+                out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1])
+                out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1])
+            }
+            start = i + 1
+        }
+    }
+    out.push(s[start..s.len()])
+    out.push("\"")
+}
+
+fn emit(v: std.json.Value, level: u64, mut out: str) {
+    match v {
+        .Null => out.push("null")
+        .Bool { value } => out.push(if value { "true" } else { "false" })
+        .Number { .. } => out.push(v.encode())
+        .Str { value } => quote(value, mut out)
+        .List { items } => {
+            let xs = std.buf.view_of(items)
+            if xs.len() == 0 {
+                out.push("[]")
+            } else {
+                out.push("[")
+                for i in 0..xs.len() {
+                    if i > 0 {
+                        out.push(",")
+                    }
+                    indent(mut out, level + 1)
+                    emit(xs[i], level + 1, mut out)
+                }
+                indent(mut out, level)
+                out.push("]")
+            }
+        }
+        .Object { keys, values } => {
+            let ks = std.buf.view_of(keys)
+            let vs = std.buf.view_of(values)
+            if ks.len() == 0 {
+                out.push("{}")
+            } else {
+                let order: Vec<u64> = []
+                for i in 0..ks.len() {
+                    order.push(i)
+                }
+                order.sort_by { a, b => cmp_str(ks[a], ks[b]) }
+                out.push("{")
+                for j in 0..order.len() {
+                    if j > 0 {
+                        out.push(",")
+                    }
+                    indent(mut out, level + 1)
+                    quote(ks[order[j]], mut out)
+                    out.push(": ")
+                    emit(vs[order[j]], level + 1, mut out)
+                }
+                indent(mut out, level)
+                out.push("}")
+            }
+        }
+    }
+}
+
+// --- reading and building values
+
+// A member, owned (Null when missing).
+pub fn get(v: std.json.Value, key: str) -> std.json.Value {
+    if v.get_view(key) is .Some(x) { x.to_owned() } else { std.json.Value.Null }
+}
+
+pub fn str_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+pub fn strs_of(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(xs) {
+        for i in 0..xs.len() {
+            if xs.at_view(i) is .Some(x) {
+                out.push(x.as_str() ?? "")
+            }
+        }
+    }
+    out
+}
+
+pub fn keys_of(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Object { keys, .. } => {
+            for k in std.buf.view_of(keys) {
+                out.push(k.clone())
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn text(s: str) -> std.json.Value {
+    std.json.Value.Str { value: s.clone() }
+}
+
+pub fn list_of(xs: Vec<str>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new()
+    for x in xs {
+        std.buf.push(mut b, text(x))
+    }
+    std.json.Value.List { items: b }
+}
+
+pub fn list(xs: Vec<std.json.Value>) -> std.json.Value {
+    let b: buf<std.json.Value> = std.buf.new()
+    for x in xs {
+        std.buf.push(mut b, x.clone())
+    }
+    std.json.Value.List { items: b }
+}
+
+pub fn object(ks: Vec<str>, vs: Vec<std.json.Value>) -> std.json.Value {
+    let kb: buf<str> = std.buf.new()
+    let vb: buf<std.json.Value> = std.buf.new()
+    for i in 0..ks.len() {
+        std.buf.push(mut kb, ks[i].clone())
+        std.buf.push(mut vb, vs[i].clone())
+    }
+    std.json.Value.Object { keys: kb, values: vb }
+}
+
+// The object with `key` set to `val` (replaced, or added).
+pub fn with_member(obj: std.json.Value, key: str, val: std.json.Value) -> std.json.Value {
+    let ks: Vec<str> = []
+    let vs: Vec<std.json.Value> = []
+    for k in keys_of(obj) {
+        if k != key {
+            if obj.get_view(k) is .Some(x) {
+                ks.push(k.clone())
+                vs.push(x.to_owned())
+            }
+        }
+    }
+    ks.push(key.clone())
+    vs.push(val.clone())
+    object(ks, vs)
+}
+
+test "a value is written as Python writes it" {
+    let v = std.json.Value.parse(r#"{"b": [1, "x\"y\n", {}], "a": {"z": null, "é": true}, "c": []}"#) catch { _ => std.json.Value.Null }
+    let want = r#"{
+ "a": {
+  "z": null,
+  "é": true
+ },
+ "b": [
+  1,
+  "x\"y\n",
+  {}
+ ],
+ "c": []
+}"#
+    assert dumps(v) == want.replace("\r\n", "\n").replace("\n", "\r\n")
+}

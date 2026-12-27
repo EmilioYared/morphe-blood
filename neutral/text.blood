@@ -1,0 +1,273 @@
+namespace neutral
+
+// Text helpers for the readers: query encoding, cache keys, and readable text out of a page's HTML.
+
+// Percent-encoding for one query value: letters, digits and -_.~ stay, a space is %20, every other byte %XX.
+pub fn encode(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        // a-z, A-Z, 0-9, then - . _ ~
+        let keep = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 46 || b == 95 || b == 126
+        if keep {
+            out.push(s[i..i + 1])
+        } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1])
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1])
+        }
+    }
+    out
+}
+
+// A plus-encoded value (spaces as +), for addresses made from a title (nLab).
+pub fn encode_plus(s: str) -> str {
+    encode(s).replace("%20", "+")
+}
+
+// A short stable name for a cached address: FNV-1a over its bytes, in hex.
+pub fn cache_key(s: str) -> str {
+    let h: u64 = 14695981039346656037
+    for i in 0..s.len() {
+        h = h ^ s.byte(i).to_u64()
+        h = h.wrapping_mul(1099511628211)
+    }
+    let hex = "0123456789abcdef"
+    let out = ""
+    for k in 0..16 {
+        let nib = (h >> ((15 - k) * 4)) & 15
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+// Where the character starting at byte `i` ends (ASCII is one byte; anything else runs to the next boundary).
+pub fn char_end(s: str, i: u64) -> u64 {
+    let j = i + 1
+    while j < s.len() && !s.is_char_boundary(j) {
+        j += 1
+    }
+    j
+}
+
+// The name without anything in parentheses ("Mutex (pthread_mutex_t)" -> "Mutex").
+pub fn bare(name: str) -> str {
+    let out = ""
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < name.len() {
+        let b: u8 = name.byte(i)
+        let end = char_end(name, i)
+        if b == 40 {
+            depth += 1
+        } else if b == 41 {
+            if depth > 0 {
+                depth -= 1
+            }
+        } else if depth == 0 {
+            out.push(name[i..end])
+        }
+        i = end
+    }
+    collapse(out)
+}
+
+// Runs of spaces and tabs as one space, trimmed.
+pub fn collapse(s: str) -> str {
+    let out = ""
+    let space = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let end = char_end(s, i)
+        if b == 32 || b == 9 || b == 13 {
+            space = true
+        } else {
+            if space && !out.is_empty() {
+                out.push(" ")
+            }
+            space = false
+            out.push(s[i..end])
+        }
+        i = end
+    }
+    out
+}
+
+// At most `n` bytes of `s`, cut on a character boundary.
+pub fn clip(s: str, n: u64) -> str {
+    if s.len() <= n {
+        return s.clone()
+    }
+    s[0..s.floor_char_boundary(n)].clone()
+}
+
+fn entity(name: str) -> str {
+    match name {
+        "amp" => "&"
+        "lt" => "<"
+        "gt" => ">"
+        "quot" => "\""
+        "apos" => "'"
+        "#39" => "'"
+        "nbsp" => " "
+        _ => ""
+    }
+}
+
+// `pat` at byte `at` of `s`, compared byte by byte (no slice, so never inside a character).
+fn bytes_at(s: str, at: u64, pat: str) -> bool {
+    if at + pat.len() > s.len() {
+        return false
+    }
+    for k in 0..pat.len() {
+        if s.byte(at + k) != pat.byte(k) {
+            return false
+        }
+    }
+    true
+}
+
+fn starts_tag(lower: str, at: u64, tag: str) -> bool {
+    let want = "<${tag}"
+    if !bytes_at(lower, at, want) {
+        return false
+    }
+    let next: u8 = if at + want.len() < lower.len() { lower.byte(at + want.len()) } else { 62 }
+    next == 62 || next == 32 || next == 9 || next == 10 || next == 13
+}
+
+// Readable text of a page: from the element with id `start` when given, else from its main part; scripts, styles
+// and menus dropped; block ends as new lines; the common entities decoded; at most `chars` bytes.
+pub fn html_text(html: str, start: str, chars: u64) -> str {
+    let lower = std.text.ascii_lower_str(html)
+    let from: u64 = 0
+    if !start.is_empty() {
+        let at = lower.find("id=\"${std.text.ascii_lower_str(start)}\"") ?? std.u64.MAX
+        if at != std.u64.MAX {
+            from = lower[0..at].clone().len()
+            loop (j: u64 = at) {
+                if j == 0 || lower.byte(j) == 60 {
+                    from = j
+                    break
+                }
+                continue(j - 1)
+            }
+        }
+    } else {
+        for marker in ["<main", "role=\"main\"", "class=\"mw-parser-output", "class=\"body", "id=\"content\""] {
+            let at = lower.find(marker) ?? std.u64.MAX
+            if at != std.u64.MAX {
+                from = at
+                break
+            }
+        }
+    }
+    let out = ""
+    let i = from
+    let skip_until = ""
+    while i < html.len() && out.len() < chars * 2 {
+        let b: u8 = html.byte(i)
+        if !skip_until.is_empty() {
+            if b == 60 && bytes_at(lower, i, skip_until) {
+                i = i + skip_until.len()
+                skip_until = ""
+            } else {
+                i += 1
+            }
+            continue
+        }
+        if b == 60 {
+            for tag in ["script", "style", "nav", "footer", "header", "aside"] {
+                if starts_tag(lower, i, tag) {
+                    skip_until = "</${tag}"
+                }
+            }
+            if !skip_until.is_empty() {
+                continue
+            }
+            let close = lower.find_from(">", i) ?? std.u64.MAX
+            if close == std.u64.MAX {
+                break
+            }
+            let tag = lower[i..close + 1].clone()
+            if tag.starts_with("<br") || tag.starts_with("</p") || tag.starts_with("</h") || tag.starts_with("</li") || tag.starts_with("</tr") || tag.starts_with("</pre") || tag.starts_with("</div") {
+                out.push("\n")
+            } else {
+                out.push(" ")
+            }
+            i = close + 1
+        } else if b == 38 {
+            let semi = html.find_from(";", i) ?? std.u64.MAX
+            if semi != std.u64.MAX && semi - i <= 8 {
+                let name = html[i + 1..semi].clone()
+                let rep = entity(name)
+                if !rep.is_empty() {
+                    out.push(rep)
+                    i = semi + 1
+                    continue
+                }
+            }
+            out.push("&")
+            i += 1
+        } else {
+            let end = i + 1
+            while end < html.len() && html.byte(end) != 60 && html.byte(end) != 38 {
+                end += 1
+            }
+            out.push(html[i..html.floor_char_boundary(end)])
+            i = html.floor_char_boundary(end)
+            if i <= from {
+                i = end
+            }
+        }
+    }
+    // Spaces collapsed within each line; blank lines at most one.
+    let lines: Vec<str> = []
+    let blank = false
+    for line in out.lines() {
+        let t = collapse(line)
+        if t.is_empty() {
+            if !blank && !lines.is_empty() {
+                lines.push("")
+            }
+            blank = true
+        } else {
+            lines.push(t)
+            blank = false
+        }
+    }
+    // No blank line at the end (a closing tag there leaves one).
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() {
+        let _ = lines.pop() ?? ""
+    }
+    clip(std.text.join(lines, "\n"), chars)
+}
+
+test "names and text with accents and typographic quotes are kept whole" {
+    assert bare("Gödel’s theorem (logic)") == "Gödel’s theorem"
+    assert collapse("café   au  lait") == "café au lait"
+    assert html_text("<main><p>Get the mailing list’s opinion — naïve</p></main>", "", 400) == "Get the mailing list’s opinion — naïve"
+}
+
+test "bare drops parentheses" {
+    assert bare("Mutex (pthread_mutex_t)") == "Mutex"
+    assert bare("Control flow in C (if, while, for)") == "Control flow in C"
+}
+
+test "the cache key is stable and sixteen hex digits" {
+    assert cache_key("https://example.com/") == cache_key("https://example.com/")
+    assert cache_key("a") != cache_key("b")
+    assert cache_key("a").len() == 16
+}
+
+test "a page's text drops scripts and tags and decodes entities" {
+    let page = "<html><head><script>var x = 1;</script></head><body><main><h1>Binary heap</h1><p>A heap &amp; a tree.</p></main></body></html>"
+    assert html_text(page, "", 400) == "Binary heap\nA heap & a tree."
+}
+
+test "text from an anchor starts there" {
+    let page = "<p>before</p><h2 id=\"sec\">Section</h2><p>after</p>"
+    assert html_text(page, "sec", 400) == "Section\nafter"
+}

@@ -1,0 +1,116 @@
+namespace neutral
+
+// Polite fetching (from neutral.py's `get`, `wait_turn`, `refused`): one request a second per site queue, every
+// Wikimedia site one queue, a pause of at least a minute when a site says too many requests, and each answer kept on
+// disk so an address is asked once.
+
+pub const AGENT: str = "MORPHE-study/1.0 (https://github.com/EmilioYared/morphe; a local learning app reading reference pages for its prerequisite tree)"
+pub const PAGES: str = "D:/personal_projects/KNOWLEDGE_WEB/knowledge/tree/pages/neutral-blood"
+
+pub struct Queue {
+    // throttle key -> when the last request went out (std.perf.now_ns)
+    pub last: Map<str, u64>
+    // source id -> its failures this run; at 2 it is left out
+    pub fails: Map<str, u64>
+    // arXiv abstracts by the paper's address, read with its search
+    pub abstracts: Map<str, str>
+}
+
+pub fn Queue.new() -> Queue {
+    Queue { last: Map.new(), fails: Map.new(), abstracts: Map.new() }
+}
+
+// The site of an address: what lies between "://" and the next "/".
+pub fn host_of(url: str) -> str {
+    let start = (url.find("://") ?? 0) + 3
+    let end = url.find_from("/", start) ?? url.len()
+    url[start..end].clone()
+}
+
+// Every Wikimedia site is one queue; any other site is its own.
+pub fn throttle_key(url: str) -> str {
+    let host = host_of(url)
+    for w in ["wikipedia.org", "wikidata.org", "wikibooks.org", "wiktionary.org", "wikimedia.org", "wikiversity.org"] {
+        if host.ends_with(w) {
+            return "wikimedia"
+        }
+    }
+    host
+}
+
+pub const TURNS: str = "D:/personal_projects/KNOWLEDGE_WEB/knowledge/tree/pages/neutral-blood/.throttle"
+
+// At most one request a second per site queue, across every process and both languages (2026-12-27): the last
+// request's wall-clock time in milliseconds is kept in TURNS/<key>, which Python's `neutral.wait_turn` reads and
+// writes too (four workers each starting this program would otherwise ask Wikimedia four times a second).
+fn wait_turn(mut q: Queue, url: str) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.tasks.Cancelled, std.sys.IoError } {
+    let key = throttle_key(url)
+    let file = "${TURNS}/${key}"
+    let mine = q.last.lookup(key) ?? 0
+    let theirs: u64 = if std.sys.Fs.exists(file)? {
+        let t = std.sys.Fs.read_text(file) catch { _ => "0" }
+        std.num.parse_u64(t.trim()) catch { _ => 0 }
+    } else { 0 }
+    let last = std.num.max(mine, theirs)
+    let now = (std.time.wall_ns() / 1_000_000).to_u64()
+    if last > 0 && now < last + 1000 {
+        std.tasks.sleep(std.time.millis((last + 1000 - now).to_i64()))?
+    }
+    let at = (std.time.wall_ns() / 1_000_000).to_u64()
+    q.last.insert(key, at)
+    std.sys.Fs.make_dir_all(TURNS)?
+    std.sys.write_text(file, "${at}")?
+}
+
+// An address's body: from disk when asked before, else through its queue (three tries when a site says too many
+// requests, pausing a minute each time), then kept.
+pub fn get(mut q: Queue, url: str) -> Vec<u8> needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled } {
+    let path = "${PAGES}/${cache_key(url)}"
+    if std.sys.Fs.exists(path)? {
+        return std.sys.Fs.read(path)?
+    }
+    loop (attempt: u64 = 0) {
+        wait_turn(mut q, url)?
+        let req = http.ClientRequest.get(url).with_header("User-Agent", AGENT)?
+        let resp = http.Client.execute(req)?
+        if resp.status == 429 && attempt < 2 {
+            std.tasks.sleep(std.time.millis(60_000))?
+            continue(attempt + 1)
+        }
+        let ok = resp.filter_status_ok()?
+        // A wiki that is too busy says so in a 200 with an error body (cirrussearch-too-busy-error, ratelimited): that
+        // is a refusal, not an answer; it is never kept, and is asked again after a pause (2026-12-27).
+        if is_busy_reply(ok.body) {
+            if attempt < 2 {
+                std.tasks.sleep(std.time.millis(30_000))?
+                continue(attempt + 1)
+            }
+            return ok.body
+        }
+        std.sys.Fs.make_dir_all(PAGES)?
+        std.sys.Fs.write(path, ok.body.clone())?
+        return ok.body
+    }
+}
+
+// A MediaWiki error reply saying it is too busy, or that we ask too often.
+pub fn is_busy_reply(body: [u8]) -> bool {
+    let head = std.text.from_utf8_slice(body[0..std.num.min(300, body.len())]) catch { _ => "" }
+    head.starts_with("{\"error\"") && (head.contains("too-busy") || head.contains("ratelimited") || head.contains("maxlag"))
+}
+
+// The same, as text; bytes that are not UTF-8 (a page in ISO-8859-1) become replacement characters, as in Python.
+pub fn get_text(mut q: Queue, url: str) -> str needs { http.Client, std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.tasks.Cancelled, std.Malformed } {
+    std.text.from_utf8_lossy(get(mut q, url)?)
+}
+
+test "a too-busy reply is recognised" {
+    assert is_busy_reply(std.bytes.of_str(r#"{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}"#))
+    assert !is_busy_reply(std.bytes.of_str(r#"{"query":{"search":[]}}"#))
+}
+
+test "every Wikimedia site shares one queue" {
+    assert throttle_key("https://en.wikipedia.org/w/api.php?x=1") == "wikimedia"
+    assert throttle_key("https://www.wikidata.org/w/api.php") == "wikimedia"
+    assert throttle_key("https://en.cppreference.com/c/symbol_index") == "en.cppreference.com"
+}

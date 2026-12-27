@@ -1,0 +1,71 @@
+namespace tree
+
+// tree check [--tree DIR]                         the tree's problems, as a JSON list of lines
+// tree fold [--dry] [--held a,b] [--at TIME] [--tree DIR]
+//                                                 fold nodes sharing a reference; prints {"folded": [...]}
+// tree echo [--tree DIR]                          the tree written back (to check the writer against Python's)
+//
+// Python holds the tree's lock while this runs, and says which concepts are held (that reads the sittings).
+
+pub const TREE: str = "D:/personal_projects/KNOWLEDGE_WEB/knowledge/tree"
+
+fn flag(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+    }
+    ""
+}
+
+fn has(args: Vec<str>, name: str) -> bool {
+    for a in args {
+        if a == name {
+            return true
+        }
+    }
+    false
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.write_out("tree check | fold [--dry] [--held a,b] [--at TIME] | echo   [--tree DIR]\n")?
+        return 2
+    }
+    let dir = if flag(args, "--tree").is_empty() { TREE.clone() } else { flag(args, "--tree") }
+    let file = "${dir}/tree.json"
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(std.sys.Fs.read_text(file)?)
+    let .Some(root) = parsed else {
+        std.sys.Stdio.write_out("{\"error\": \"tree.json is not JSON\"}\n")?
+        return 1
+    }
+    if args[0] == "check" {
+        std.sys.Stdio.write_out("${list_of(check(root)).encode()}\n")?
+        return 0
+    }
+    if args[0] == "echo" {
+        std.sys.Stdio.write_out(dumps(root))?
+        return 0
+    }
+    if args[0] == "fold" {
+        let held: Vec<str> = []
+        for h in flag(args, "--held").split(",") {
+            if !h.is_empty() {
+                held.push(h.clone())
+            }
+        }
+        let done = fold(root, held, flag(args, "--at"))
+        if !has(args, "--dry") && !done.rows.is_empty() {
+            std.sys.write_text(file, dumps(done.tree))?
+        }
+        let fv: Vec<std.json.Value> = []
+        for r in done.rows {
+            fv.push(row(r))
+        }
+        std.sys.Stdio.write_out("${object(["folded"], [list(fv)]).encode()}\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out("unknown command ${args[0]}\n")?
+    2
+}

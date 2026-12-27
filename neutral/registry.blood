@@ -1,0 +1,133 @@
+namespace neutral
+
+// The registry of neutral sources (knowledge/tree/neutral.json, shared with neutral.py): each entry names a reader and
+// the subjects it serves; a concept asks every source whose subjects meet its tags, or whose language its name names.
+
+pub const REGISTRY: str = "D:/personal_projects/KNOWLEDGE_WEB/knowledge/tree/neutral.json"
+
+pub struct Source {
+    pub id: str
+    pub name: str
+    pub reader: str
+    pub subjects: Vec<str>
+    pub languages: Vec<str>
+    pub off: bool
+    // the reader's own settings: api, page, index, link, inv, base, spec, man, search, url
+    pub fields: Map<str, str>
+}
+
+fn strings(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(x) {
+                if x.as_str() is .Some(s) {
+                    out.push(s)
+                }
+            }
+        }
+    }
+    out
+}
+
+fn str_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+// The registry from its JSON text.
+pub fn parse_registry(text: str) -> Vec<Source> fails { std.json.Bad } {
+    let v = std.json.Value.parse(text)?
+    let out: Vec<Source> = []
+    for i in 0..v.len() {
+        let .Some(e) = v.at_view(i) else { continue }
+        let fields: Map<str, str> = Map.new()
+        for key in ["api", "page", "index", "link", "inv", "base", "spec", "man", "search", "url"] {
+            if e.get_view(key) is .Some(x) {
+                if x.as_str() is .Some(s) {
+                    fields.insert(key.clone(), s)
+                }
+            }
+        }
+        out.push(Source {
+            id: str_of(e, "id"),
+            name: str_of(e, "name"),
+            reader: str_of(e, "reader"),
+            subjects: strings(e, "subjects"),
+            languages: strings(e, "languages"),
+            off: if e.get_view("off") is .Some(x) { x.as_bool() ?? false } else { false },
+            fields: fields,
+        })
+    }
+    out
+}
+
+pub fn load_registry() -> Vec<Source> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    parse_registry(std.sys.Fs.read_text(REGISTRY)?)?
+}
+
+// `word` in `text` as a whole word (no letter, digit or + on either side): "Arrays in C", not "Concurrency".
+pub fn has_word(text: str, word: str) -> bool {
+    let from: u64 = 0
+    while from < text.len() {
+        let at = text.find_from(word, from) ?? std.u64.MAX
+        if at == std.u64.MAX {
+            return false
+        }
+        let before_ok = at == 0 || !is_word_byte(text.byte(at - 1))
+        let after = at + word.len()
+        let after_ok = after >= text.len() || !is_word_byte(text.byte(after))
+        if before_ok && after_ok {
+            return true
+        }
+        from = at + 1
+    }
+    false
+}
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 43
+}
+
+// The sources a concept asks (their places in `sources`): those serving any of its subjects, or the language its name
+// names; never one that is off.
+pub fn routed(sources: [Source], name: str, tags: [str]) -> Vec<u64> {
+    let lower_tags: Vec<str> = []
+    for t in tags {
+        lower_tags.push(std.text.lower(t))
+    }
+    let out: Vec<u64> = []
+    for k in 0..sources.len() {
+        let s = sources[k]
+        if s.off {
+            continue
+        }
+        let serves = false
+        for subj in s.subjects {
+            let l = std.text.lower(subj)
+            if l == "*" || lower_tags.contains(l) {
+                serves = true
+            }
+        }
+        for lang in s.languages {
+            if has_word(name, lang) {
+                serves = true
+            }
+        }
+        if serves {
+            out.push(k)
+        }
+    }
+    out
+}
+
+test "a concept asks Wikipedia and the sources of its subjects" {
+    let reg = parse_registry(r#"[
+        {"id": "wikipedia", "name": "Wikipedia", "reader": "mediawiki", "subjects": ["*"]},
+        {"id": "cppreference", "name": "cppreference", "reader": "index", "subjects": ["c"], "languages": ["C"]},
+        {"id": "scholarpedia", "name": "Scholarpedia", "reader": "mediawiki", "subjects": ["machine learning"], "off": true}
+    ]"#)?
+    let r1 = routed(reg, "Arrays in C", [])
+    assert r1.len() == 2
+    let r2 = routed(reg, "Concurrency", ["machine learning"])
+    assert r2.len() == 1
+}
