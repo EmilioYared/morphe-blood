@@ -7,7 +7,6 @@ function readColours() {
     green: css("--green"), red: css("--red"), pink: css("--pink"), violet: css("--violet"), orange: css("--orange") });
 }
 readColours();
-const philos = () => document.documentElement.dataset.theme === "philos";
 const SRC = [["violet", C.violet], ["pink", C.pink], ["orange", C.orange]];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
@@ -359,7 +358,6 @@ const row = (k) => el("li", {}, el("button", { style: `--k:${cyc(k) ? C.red : no
   nodes[k].name.toLowerCase(), el("small", {}, "L" + level(k))));
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 function ditherBar(share, colour, seed) {
-  if (philos()) { const i = document.createElement("i"); i.className = "solid"; i.style.width = `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`; i.style.setProperty("--c", colour); return i; }
   const cv = document.createElement("canvas"), H = 6, Wd = 90;
   cv.width = Wd; cv.height = H;
   const g = cv.getContext("2d"); g.fillStyle = colour;
@@ -507,7 +505,7 @@ let picks = [], pick = 0;
 function suggest() {
   const q = cmd.value.trim().toLowerCase();
   picks = [];
-  if (q && !/^(fit|ground|clear|up|ground up|list|tree|page|home|philos|blood|theme philos|theme blood)$/.test(q)) {
+  if (q && !/^(fit|ground|clear|up|ground up|list|tree|page|home|philos|theme philos)$/.test(q)) {
     const starts = [], has = [];
     nodes.forEach((d, i) => { const nm = d.name.toLowerCase(); if (nm.startsWith(q)) starts.push(i); else if (nm.includes(q) || d.facets.some((f) => f.toLowerCase().includes(q))) has.push(i); });
     picks = [...starts, ...has].slice(0, 8);
@@ -522,8 +520,7 @@ function run(q) {
   const word = q.trim().toLowerCase();
   if (word === "up" || word === "ground up" || word === "list") { view = "ground"; views(); show(); }
   else if (word === "page" && sel >= 0) { view = "page"; views(); show(); }
-  else if (word === "theme philos" || word === "philos") setTheme("philos");
-  else if (word === "theme blood" || word === "blood") setTheme("blood");
+  else if (word === "philos" || word === "theme philos") switchFrontend("philos");
   else if (word === "home") go({ name: "home" });
   else if (word === "tree") { view = "tree"; views(); show(); }
   else if (word === "fit") fit();
@@ -969,15 +966,10 @@ function crumbs() {
     return k ? [el("i", {}, "›"), node] : [node];
   }));
 }
-function themePick() {
-  $("themepick").replaceChildren("theme", ...[["blood", "blood"], ["philos", "philos"]].map(([key, label]) => el("button", {
-    "aria-pressed": String((philos() ? "philos" : "blood") === key), onclick: () => setTheme(key),
-  }, label)));
-}
-function setTheme(t) {
-  if (t === "philos") document.documentElement.dataset.theme = "philos"; else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem("morphe-theme", t); } catch {}
-  readColours(); themePick(); show();
+// The other frontend, Philos, drawn by philos.js: chosen here, remembered, and the page redrawn in it.
+function switchFrontend(to) {
+  try { localStorage.setItem("morphe-frontend", to); } catch {}
+  location.reload();
 }
 
 function renderScreen() {
@@ -990,4 +982,4 @@ addEventListener("keydown", (e) => {
 });
 
 await document.fonts.ready;
-views(); tabs(); themePick(); resize(); fit(); applyRoute();
+views(); tabs(); resize(); fit(); applyRoute();

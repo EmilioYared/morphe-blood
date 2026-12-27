@@ -209,3 +209,18 @@ actions, and the console line at the foot with the breadcrumbs (morphe › sourc
 ("theme blood · philos") or from the console (`theme philos`), remembered in the browser; it switches without a
 reload. The drawings (the tree, the plate, the core sample) are kept in both themes. Also: lessons now render tables,
 and list items that run onto further lines.
+
+**Philos, ported: phase 1 (2026-12-27).** The interim skin was dropped for a real port, detail for detail, of the app's
+Philos frontend. Method: the app's own compiled stylesheet (globals, n.css, the stages, philos.css; 650 KB) and the
+font files it names are vendored by `web/vendor-philos.sh` (from the app's dev server), and `web/static/philos.js` builds
+the same markup with the same class names as Philos's React components; each screen is checked against captures of the
+real Philos (`design-reference/philos/`, kept out of git). Phase 1: the frame, the console (breadcrumbs, the list of
+commands, stages, units, sources and places with Philos's scoring, Ctrl+K, / and :, Shift+1-5, Tab), home (the funnel,
+review, pick up, today), and today itself (the app's component: the day's list a page at a time, sizes, carrying over,
+the pager, the 12-week grid). Server (`philos.blood`, checked first time): the source index by the app's rules
+(listSources with its title filters, factsOf, withProgress with the partition's staleness, endedUnits; 31 sources,
+stages 31/2/1/0, Codexion 14/18, as the app), the cards due and notes kept, and today's files (`today/<date>.json`,
+add, toggle, remove, rename, resize, carry). Pixel diff against the real home: 0.053% of pixels differ, all of them the
+mouse pointer and compression. Switching: `philos` in the Blood console, `blood` in Philos's (where the app has
+`stationery`), remembered in the browser. Not yet: the index takes 2.8 s (the app caches it); the other places say they
+come in later phases.

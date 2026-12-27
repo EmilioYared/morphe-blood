@@ -8,8 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Martian+Mono:wdth,wght@75..100,300..700&family=Fragment+Mono:ital@0;1&family=Bricolage+Grotesque:opsz,wght@12..96,600..800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/philos.css">
-<script>try { const t = localStorage.getItem("morphe-theme"); if (t === "philos") document.documentElement.dataset.theme = "philos"; } catch {}</script>
+
 </head>
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -34,7 +33,7 @@
       <div class="tabs views" id="views" role="tablist" aria-label="how to show it"></div>
       <span class="tabsep second" aria-hidden="true"></span>
       <div class="tabs" id="tabs" role="tablist" aria-label="what to show"></div>
-      <div class="links"><span class="theme-pick" id="themepick"></span><span class="sep">|</span><span id="timing"></span><span class="sep">|</span><a href="https://github.com/EmilioYared/morphe-blood" target="_blank" rel="noopener">source ↗</a></div>
+      <div class="links"><span id="timing"></span><span class="sep">|</span><a href="https://github.com/EmilioYared/morphe-blood" target="_blank" rel="noopener">source ↗</a></div>
     </nav>
     <p class="prompt-line" id="promptline"></p>
     <div class="stage">
@@ -50,10 +49,15 @@
     <ul class="suggest" id="suggest" role="listbox"></ul>
     <nav class="crumbs" id="crumbs" aria-label="where you are"></nav>
     <span class="caret">▸</span>
-    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="a concept, or: home · tree · up · page · theme philos" aria-label="find a concept">
+    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="a concept, or: home · tree · up · page · philos" aria-label="find a concept">
     <span class="keys"><kbd>/</kbd> find <kbd>esc</kbd> clear <kbd>drag</kbd> move <kbd>scroll</kbd> zoom</span>
   </footer>
 </div>
-<script type="module" src="/static/app.js"></script>
+<script type="module">
+  // Two frontends, one page: Blood (app.js) or Philos (philos.js), as last chosen with the console's "philos" / "blood".
+  let fe = "blood";
+  try { fe = localStorage.getItem("morphe-frontend") || "blood"; } catch {}
+  if (fe === "philos") import("/static/philos.js"); else import("/static/app.js");
+</script>
 </body>
 </html>

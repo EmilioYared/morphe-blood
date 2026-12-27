@@ -1,0 +1,521 @@
+namespace web
+
+// Philos's data, by the app's own rules (apps/web/src/lib/sources.ts listSources, lib/philos.ts factsOf and
+// withProgress, lib/partition.ts readPartition, lib/sitting.ts endedUnits, lib/cards.ts, lib/notes.ts, lib/today.ts),
+// so the Blood frontend's Philos shows what the app's Philos shows (2026-12-27).
+
+fn starts_with_any(s: str, xs: [str]) -> bool {
+    for x in xs {
+        if s.starts_with(x) {
+            return true
+        }
+    }
+    false
+}
+
+fn sorted_names(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let xs = names_in(path)
+    xs.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    xs
+}
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    if st is .Some(s) { s.kind == .Dir } else { false }
+}
+
+fn mtime_ms(path: str) -> i64 needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    if st is .Some(s) { s.modified.ns / 1_000_000 } else { 0 }
+}
+
+// The source's state folder name: `book: "..."` in book.md's first 600 characters, else book.md's folder (state.ts bookSlug).
+fn book_slug(book_md: str) -> str needs { std.sys.Fs } {
+    let t: Option<str> = try std.sys.Fs.read_text(book_md)
+    let head = (t ?? "").replace("\r\n", "\n")
+    let top = head[0..head.floor_char_boundary(std.num.min(600, head.len()))].clone()
+    for line in top.lines() {
+        if line.starts_with("book:") {
+            let v = line[5..line.len()].trim().trim_matches("\"").clone()
+            if !v.is_empty() {
+                return v
+            }
+        }
+    }
+    let p = book_md.replace("\\", "/")
+    let parts = p.split("/")
+    if parts.len() >= 2 { parts[parts.len() - 2].trim().clone() } else { p.clone() }
+}
+
+fn dirname(p: str) -> str {
+    let q = p.replace("\\", "/")
+    let at = q.rfind("/") ?? 0
+    q[0..at].clone()
+}
+
+struct Src {
+    slug: str
+    title: str
+    kind: str
+    book: str  // book.md, or ""
+}
+
+fn first_title(dir: str) -> (str, str) needs { std.sys.Fs } {
+    for f in ["source.json", "course.json", "site.json"] {
+        let v = read_json("${dir}/${f}")
+        if v.is_object() {
+            return (str_of(v, "title"), str_of(v, "kind"))
+        }
+    }
+    ("", "")
+}
+
+fn book_in(dir: str) -> str needs { std.sys.Fs } {
+    if exists("${dir}/book.md") { "${dir}/book.md" } else if exists("${dir}/markdown/book.md") { "${dir}/markdown/book.md" } else { "" }
+}
+
+// listSources: the shelves (Books, Papers, Courses), Playlists, then sources registered in the tutor's state.
+fn list_sources() -> Vec<Src> needs { std.sys.Fs } {
+    let out: Vec<Src> = []
+    for (shelf, kind) in [("Books", "book"), ("Papers", "paper"), ("Courses", "course")] {
+        let root = "${ROOT}/library/${shelf}"
+        for name in sorted_names(root) {
+            if name.starts_with("_") || name == "." || name == ".." || !is_dir("${root}/${name}") {
+                continue
+            }
+            let dir = "${root}/${name}"
+            let (t, k) = first_title(dir)
+            let title = if t.is_empty() { name.clone() } else { t }
+            let kk = if k == "book" || k == "paper" || k == "course" || k == "site" { k } else { kind.clone() }
+            if kk == "lesson" || title.ends_with(" - The big picture") || starts_with_any(title, ["Stand-in - ", "Concepts - "]) {
+                continue
+            }
+            out.push(Src { slug: name.clone(), title: title, kind: kk, book: book_in(dir) })
+        }
+    }
+    let pl = "${ROOT}/library/Playlists"
+    for name in sorted_names(pl) {
+        if name.starts_with("_") || name.starts_with(".") || !is_dir("${pl}/${name}") {
+            continue
+        }
+        out.push(Src { slug: name.clone(), title: name.clone(), kind: "playlist", book: book_in("${pl}/${name}") })
+    }
+    let st = "${ROOT}/packages/tutor/state"
+    let names = sorted_names(st)
+    for (file, kind) in [("codebase.json", "codebase"), ("playlist.json", "playlist"), ("document.json", "custom")] {
+        for name in names {
+            let d = "${st}/${name}"
+            if !exists("${d}/${file}") {
+                continue
+            }
+            let reg = read_json("${d}/${file}")
+            let t = str_of(reg, "title")
+            out.push(Src { slug: name.clone(), title: if t.is_empty() { name.clone() } else { t }, kind: kind.clone(), book: if exists("${d}/book.md") { "${d}/book.md" } else { "" } })
+        }
+    }
+    out
+}
+
+fn kind_name(k: str) -> str {
+    if k == "custom" || k == "course" || k == "paper" { "hybrid" } else if k == "codebase" { "repository" } else { k.clone() }
+}
+
+// Body units of a partition that is current (readPartition: role front or back kept, anything else body; stale when
+// book_lines or book_bytes differ from the taught text, line endings normalised).
+fn current_body_units(book_md: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if book_md.is_empty() {
+        return out
+    }
+    let dir = dirname(book_md)
+    let raw = read_json("${dir}/partition.json")
+    let units = get(raw, "units")
+    if !raw.is_object() || units.len() == 0 {
+        return out
+    }
+    let name = if str_of(raw, "book").is_empty() { "book.md" } else { str_of(raw, "book") }
+    let t1: Option<str> = try std.sys.Fs.read_text("${dir}/${name}")
+    let t2: Option<str> = if t1 is .None { try std.sys.Fs.read_text(book_md) } else { t1 }
+    let text = (t2 ?? "").replace("\r\n", "\n")
+    let lines: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == 10 {
+            lines += 1
+        }
+    }
+    let stale = num_of(raw, "book_lines") != lines || num_of(raw, "book_bytes") != text.len()
+    if stale {
+        return out
+    }
+    for i in 0..units.len() {
+        if units.at_view(i) is .Some(u) {
+            let uo = u.to_owned()
+            let role = str_of(uo, "role")
+            if role != "front" && role != "back" {
+                out.push(str_of(uo, "id"))
+            }
+        }
+    }
+    out
+}
+
+// endedUnits: `NNN-NN.json` or `NNN-NN-k.json` with a truthy "ended".
+fn ended_units(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in names_in(dir) {
+        if !name.ends_with(".json") || name.len() < 11 || !safe_unit(name[0..6].clone()) {
+            continue
+        }
+        let rest = name[6..name.len() - 5].clone()
+        let ok_rest = rest.is_empty() || (rest.starts_with("-") && rest.len() > 1 && all_digits_str(rest[1..rest.len()].clone()))
+        if !ok_rest {
+            continue
+        }
+        let body: Option<str> = try std.sys.Fs.read_text("${dir}/${name}")
+        if ended_in(body ?? "") && !has_name(out, name[0..6].clone()) {
+            out.push(name[0..6].clone())
+        }
+    }
+    out
+}
+
+fn all_digits_str(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    for i in 0..s.len() {
+        if s.byte(i) < 48 || s.byte(i) > 57 {
+            return false
+        }
+    }
+    true
+}
+
+fn bool_v(b: bool) -> std.json.Value {
+    std.json.Value.Bool { value: b }
+}
+
+// Every source with its four stages, when last sat, and units sat of units; then the cards due and the notes kept.
+pub fn philos_index() -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let out: Vec<std.json.Value> = []
+    for s in list_sources() {
+        let id = if s.book.is_empty() { s.slug.clone() } else { book_slug(s.book) }
+        let state = "${ROOT}/packages/tutor/state/${id}"
+        let cut = !s.book.is_empty() && (exists("${dirname(s.book)}/partition.json") || exists("${state}/partition.json"))
+        let sat_dir = "${state}/sittings"
+        let has_sat = exists(sat_dir)
+        let last = mtime_ms(sat_dir)
+        for f in names_in(sat_dir) {
+            if f.ends_with(".json") {
+                let m = mtime_ms("${sat_dir}/${f}")
+                if m > last {
+                    last = m
+                }
+            }
+        }
+        let body = current_body_units(s.book)
+        let ended = ended_units(sat_dir)
+        let sat: u64 = 0
+        for u in body {
+            if has_name(ended, u) {
+                sat += 1
+            }
+        }
+        out.push(object(["slug", "title", "kind", "stages", "last", "folder_last", "sat", "units"], [
+            text(s.slug), text(s.title), text(kind_name(s.kind)),
+            list([bool_v(!s.book.is_empty() || s.kind == "codebase"), bool_v(cut), bool_v(has_sat), bool_v(exists("${ROOT}/knowledge/notes/${id}"))]),
+            std.json.Value.from_i64(last), std.json.Value.from_i64(mtime_ms(sat_dir)), num(std.num.min(sat, body.len())), num(body.len()),
+        ]))
+    }
+    // the deck: cards whose fsrs.due has come
+    let deck = get(read_json("${ROOT}/packages/tutor/state/cards.json"), "cards")
+    let now = std.time.format_rfc3339(std.time.Timestamp { ns: std.time.wall_ns() })
+    let due: u64 = 0
+    for i in 0..deck.len() {
+        if deck.at_view(i) is .Some(c) {
+            let d = str_of(get(c.to_owned(), "fsrs"), "due")
+            if !d.is_empty() && d[0..std.num.min(19, d.len())] <= now[0..std.num.min(19, now.len())] {
+                due += 1
+            }
+        }
+    }
+    // notes: the records under knowledge/notes/<source>/*.json, their notes counted
+    let notes: u64 = 0
+    for src in names_in("${ROOT}/knowledge/notes") {
+        for f in names_in("${ROOT}/knowledge/notes/${src}") {
+            if f.ends_with(".json") {
+                notes += get(read_json("${ROOT}/knowledge/notes/${src}/${f}"), "notes").len()
+            }
+        }
+    }
+    json_response(object(["sources", "due", "cards", "notes"], [list(out), num(due), num(deck.len()), num(notes)]))
+}
+
+// ---- today (lib/today.ts): one JSON file per day under today/
+
+fn is_date(d: str) -> bool {
+    if d.len() != 10 || d.byte(4) != 45 || d.byte(7) != 45 {
+        return false
+    }
+    all_digits_str(d[0..4].clone()) && all_digits_str(d[5..7].clone()) && all_digits_str(d[8..10].clone())
+}
+
+fn day_file(date: str) -> str {
+    "${ROOT}/today/${date}.json"
+}
+
+fn read_day(date: str) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let out: Vec<std.json.Value> = []
+    let ts = get(read_json(day_file(date)), "tasks")
+    for i in 0..ts.len() {
+        if ts.at_view(i) is .Some(t) {
+            out.push(t.to_owned())
+        }
+    }
+    out
+}
+
+// JSON.stringify(x, null, 1), as the app writes a day.
+fn write_day(date: str, tasks: Vec<std.json.Value>) -> bool needs { std.sys.Fs } {
+    let made: Option<()> = try std.sys.Fs.make_dir_all("${ROOT}/today")
+    let body = "{\n \"date\": ${text(date).encode()},\n \"tasks\": ${pretty_list(tasks)}\n}"
+    let tmp = "${day_file(date)}.blood.tmp"
+    let w: Option<()> = if made is .Some(_) { try std.sys.write_text(tmp, body) } else { .None }
+    let m: Option<()> = if w is .Some(_) { try std.sys.Fs.rename(tmp, day_file(date)) } else { .None }
+    m is .Some(_)
+}
+
+fn pretty_list(ts: Vec<std.json.Value>) -> str {
+    if ts.is_empty() {
+        return "[]"
+    }
+    let parts: Vec<str> = []
+    for t in ts {
+        let fields: Vec<str> = []
+        for k in keys_of(t) {
+            fields.push("   ${text(k).encode()}: ${get(t, k).encode()}")
+        }
+        parts.push("  {\n${std.text.join(fields, ",\n")}\n  }")
+    }
+    "[\n${std.text.join(parts, ",\n")}\n ]"
+}
+
+fn task_done(t: std.json.Value) -> bool {
+    if t.get_view("done") is .Some(d) { d.as_bool() ?? false } else { false }
+}
+
+fn task_size(t: std.json.Value) -> u64 {
+    num_of(t, "size")
+}
+
+fn history() -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let names = sorted_names("${ROOT}/today")
+    let out: Vec<std.json.Value> = []
+    for name in names {
+        if !name.ends_with(".json") || name.len() != 15 || !is_date(name[0..10].clone()) {
+            continue
+        }
+        let date = name[0..10].clone()
+        let ts = read_day(date)
+        let done: u64 = 0
+        let pts: u64 = 0
+        for t in ts {
+            if task_done(t) {
+                done += 1
+                pts += task_size(t)
+            }
+        }
+        out.push(object(["date", "done", "total", "points"], [text(date), num(done), num(ts.len()), num(pts)]))
+    }
+    out
+}
+
+// The latest earlier day with something unfinished not yet brought over.
+fn unfinished_before(date: str, days: Vec<std.json.Value>) -> Option<(str, Vec<std.json.Value>)> needs { std.sys.Fs } {
+    let k = days.len()
+    while k > 0 {
+        k -= 1
+        let d = days[k].clone()
+        let dd = str_of(d, "date")
+        if dd >= date || num_of(d, "done") >= num_of(d, "total") {
+            continue
+        }
+        let open: Vec<std.json.Value> = []
+        for t in read_day(dd) {
+            if !task_done(t) && !str_of(t, "from").starts_with("moved:") {
+                open.push(t.clone())
+            }
+        }
+        if !open.is_empty() {
+            return .Some((dd, open))
+        }
+    }
+    .None
+}
+
+fn today_state(date: str, tasks: Vec<std.json.Value>) -> http.Response needs { std.sys.Fs } {
+    let days = history()
+    let left = if unfinished_before(date, days) is .Some((d, open)) { object(["date", "count"], [text(d), num(open.len())]) } else { std.json.Value.Null }
+    json_response(object(["date", "tasks", "days", "leftover"], [text(date), list(tasks), list(days), left]))
+}
+
+fn bad(msg: str) -> http.Response {
+    http.Response.text(400, object(["error"], [text(msg)]).encode()).with_header("content-type", "application/json; charset=utf-8")
+}
+
+pub fn today_get(raw_date: str) -> http.Response needs { std.sys.Fs } {
+    let date = url_decode(raw_date)
+    if !is_date(date) {
+        return bad("date must be YYYY-MM-DD")
+    }
+    today_state(date, read_day(date))
+}
+
+fn new_id() -> str needs { std.sys.Clock } {
+    let h = cache_hex(std.time.wall_ns())
+    "${h[0..8]}-${h[8..12]}-4${h[13..16]}-a${h[1..4]}-${h[4..16]}${h[0..4]}"
+}
+
+fn cache_hex(n: i64) -> str {
+    let hex = "0123456789abcdef"
+    let v: u64 = n.to_u64().wrapping_mul(11400714819323198485)
+    let out = ""
+    for k in 0..16 {
+        let nib = (v >> ((15 - k) * 4)) & 15
+        out.push(hex[nib..nib + 1])
+    }
+    out
+}
+
+fn clean_text(s: str) -> str {
+    let out = ""
+    let space = false
+    for w in s.split_whitespace() {
+        if space {
+            out.push(" ")
+        }
+        out.push(w)
+        space = true
+    }
+    out[0..out.floor_char_boundary(std.num.min(200, out.len()))].clone()
+}
+
+fn now_iso() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.time.Timestamp { ns: (std.time.wall_ns() / 1_000_000) * 1_000_000 })
+}
+
+pub fn today_post(req: http.Request) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(std.text.from_utf8_lossy(req.body_bytes()))
+    let .Some(b) = parsed else { return bad("not JSON") }
+    let date = str_of(b, "date")
+    if !is_date(date) {
+        return bad("date must be YYYY-MM-DD")
+    }
+    let action = str_of(b, "action")
+    let id = str_of(b, "id")
+    let tasks = read_day(date)
+    let at: u64 = std.u64.MAX
+    for i in 0..tasks.len() {
+        if str_of(tasks[i], "id") == id {
+            at = i
+        }
+    }
+    let needs_task = action == "toggle" || action == "remove" || action == "rename" || action == "resize"
+    if needs_task && at == std.u64.MAX {
+        return bad("That task is not on this day.")
+    }
+    if action == "add" {
+        let t = clean_text(str_of(b, "text"))
+        let size = num_of(b, "size")
+        if tasks.len() >= 60 { return bad("A day holds at most 60 tasks.") }
+        if size < 1 || size > 3 { return bad("A task is small, medium or big.") }
+        if t.is_empty() { return bad("A task needs some words.") }
+        tasks.push(object(["id", "text", "size", "done"], [text(new_id()), text(t), num(size), bool_v(false)]))
+    } else if action == "toggle" {
+        let t = tasks[at].clone()
+        let on = !task_done(t)
+        let ks: Vec<str> = []
+        let vs: Vec<std.json.Value> = []
+        for k in keys_of(t) {
+            if k != "done" && k != "doneAt" {
+                ks.push(k.clone())
+                vs.push(get(t, k))
+            }
+            if k == "done" {
+                ks.push("done")
+                vs.push(bool_v(on))
+                if on {
+                    ks.push("doneAt")
+                    vs.push(text(now_iso()))
+                }
+            }
+        }
+        tasks[at] = object(ks, vs)
+    } else if action == "remove" {
+        let keep: Vec<std.json.Value> = []
+        for i in 0..tasks.len() {
+            if i != at {
+                keep.push(tasks[i].clone())
+            }
+        }
+        tasks = keep
+    } else if action == "rename" {
+        let t = clean_text(str_of(b, "text"))
+        if t.is_empty() { return bad("A task needs some words.") }
+        tasks[at] = replace_member(tasks[at].clone(), "text", text(t))
+    } else if action == "resize" {
+        let size = num_of(b, "size")
+        if size < 1 || size > 3 { return bad("A task is small, medium or big.") }
+        tasks[at] = replace_member(tasks[at].clone(), "size", num(size))
+    } else if action == "carry" {
+        let .Some((earlier, open)) = unfinished_before(date, history()) else { return bad("Nothing is left over from an earlier day.") }
+        let room = 60 - std.num.min(60, tasks.len())
+        let moving: Vec<str> = []
+        for k in 0..std.num.min(room, open.len()) {
+            let t = open[k].clone()
+            tasks.push(object(["id", "text", "size", "done", "from"], [text("${new_id()}${k}".clone()), get(t, "text"), get(t, "size"), bool_v(false), text(earlier)]))
+            moving.push(str_of(t, "id"))
+        }
+        let old = read_day(earlier)
+        let marked: Vec<std.json.Value> = []
+        for t in old {
+            marked.push(if has_name(moving, str_of(t, "id")) { replace_member(t.clone(), "from", text("moved:${date}")) } else { t.clone() })
+        }
+        if !write_day(earlier, marked) { return bad("not written") }
+    } else {
+        return bad("unknown change")
+    }
+    if !write_day(date, tasks) {
+        return bad("not written")
+    }
+    today_state(date, tasks)
+}
+
+// The object with `key` set in place (kept in its position), or added at the end.
+fn replace_member(obj: std.json.Value, key: str, val: std.json.Value) -> std.json.Value {
+    let ks: Vec<str> = []
+    let vs: Vec<std.json.Value> = []
+    let seen = false
+    for k in keys_of(obj) {
+        ks.push(k.clone())
+        if k == key {
+            vs.push(val.clone())
+            seen = true
+        } else {
+            vs.push(get(obj, k))
+        }
+    }
+    if !seen {
+        ks.push(key.clone())
+        vs.push(val.clone())
+    }
+    object(ks, vs)
+}
+
+test "a date is YYYY-MM-DD" {
+    assert is_date("2026-12-27") && !is_date("2026-1-27") && !is_date("../x")
+}
+
+test "a task's words are tidied" {
+    assert clean_text("  read   the\nchapter ") == "read the chapter"
+}

@@ -192,7 +192,7 @@ fn tree_json() -> http.Response needs { std.sys.Fs } {
     http.Response.text(200, compact(v).encode()).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
 }
 
-layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
+layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
         b.add(.Get, "/static/{name}", 1)?
@@ -203,6 +203,9 @@ layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
         b.add(.Get, "/api/source/{slug}", 6)?
         b.add(.Get, "/api/unit/{slug}/{unit}", 7)?
         b.add(.Post, "/api/note", 8)?
+        b.add(.Get, "/api/philos/index", 9)?
+        b.add(.Get, "/api/today/{date}", 10)?
+        b.add(.Post, "/api/today", 11)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -218,6 +221,9 @@ layer App.Tree: http.App needs { std.sys.Fs, std.sys.Process } {
             6 => source(req.param(0) ?? "")
             7 => unit(req.param(0) ?? "", req.param(1) ?? "")
             8 => save_note(req)
+            9 => philos_index()
+            10 => today_get(req.param(0) ?? "")
+            11 => today_post(req)
             _ => file("index.html")
         }
     }
