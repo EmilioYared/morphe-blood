@@ -200,3 +200,12 @@ a source (a core sample: every unit a slice as long as its text, green taught, y
 untouched, a cyan line where it is planned on the tree, a dot for your note; then chapters and units), and a unit (the
 text in a reading column, your notes beside it with ctrl+s, what it is built on, previous and next). Rounds: 4 (a
 global slice of strings, a stored closure, a kept loop value). The note was tested on a real unit and removed after.
+
+**Philos, as a theme (2026-12-27).** `web/static/philos.css`, after the app's `philos.css`: the faint 24px grid, thin
+white lines, yellow capitals in Bricolage Grotesque, Inter for reading, JetBrains Mono for labels, sections as panels
+with numbered heads (FIG. n), the four stages as Philos's funnel cards with coloured top strips and arrows, flat chips
+with a coloured top edge, solid 4px bars (the page draws them instead of the dithered ones), solid yellow and green
+actions, and the console line at the foot with the breadcrumbs (morphe › source › unit). Picked at the top right
+("theme blood · philos") or from the console (`theme philos`), remembered in the browser; it switches without a
+reload. The drawings (the tree, the plate, the core sample) are kept in both themes. Also: lessons now render tables,
+and list items that run onto further lines.

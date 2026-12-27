@@ -135,6 +135,9 @@ h2.concept { font-size: 22px; letter-spacing: .05em; margin-top: 0; overflow-wra
 .lesson blockquote { margin: 0 0 16px; padding: 0 0 0 14px; border-left: 2px solid var(--hair); color: var(--ink3); font-size: 12.5px; }
 .lesson a, .specimen a { color: var(--cyan); text-decoration: none; }
 .lesson ul { margin: 0 0 14px; padding-left: 18px; }
+.lesson table { border-collapse: collapse; margin: 0 0 18px; font-size: 12.5px; width: 100%; }
+.lesson th, .lesson td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--hair); }
+.lesson th { color: var(--ink); font-weight: 500; border-bottom-color: var(--ink3); }
 .specimen { margin: 0; }
 .specimen blockquote { margin: 0; padding: 18px 20px; background: var(--raise); color: var(--ink2); position: relative;
   -webkit-mask: linear-gradient(#000 70%, transparent); mask: linear-gradient(#000 70%, transparent); max-height: 300px; overflow: hidden; }

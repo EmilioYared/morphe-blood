@@ -1,8 +1,13 @@
 // The tree page. Data from /api/tree; layout and reach from graph.wasm (Blood); drawn on a canvas in the manner of
 // blood-lang.org's diagrams: words for nodes, thin hand-drawn arrows, the active one stamped, the live path rough.
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const C = { ink: css("--ink"), ink2: css("--ink2"), ink3: css("--ink3"), bg: css("--bg"), cyan: css("--cyan"), yellow: css("--yellow"),
-  green: css("--green"), red: css("--red"), pink: css("--pink"), violet: css("--violet"), orange: css("--orange") };
+const C = {};
+function readColours() {
+  Object.assign(C, { ink: css("--ink"), ink2: css("--ink2"), ink3: css("--ink3"), bg: css("--bg"), cyan: css("--cyan"), yellow: css("--yellow"),
+    green: css("--green"), red: css("--red"), pink: css("--pink"), violet: css("--violet"), orange: css("--orange") });
+}
+readColours();
+const philos = () => document.documentElement.dataset.theme === "philos";
 const SRC = [["violet", C.violet], ["pink", C.pink], ["orange", C.orange]];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
@@ -354,6 +359,7 @@ const row = (k) => el("li", {}, el("button", { style: `--k:${cyc(k) ? C.red : no
   nodes[k].name.toLowerCase(), el("small", {}, "L" + level(k))));
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 function ditherBar(share, colour, seed) {
+  if (philos()) { const i = document.createElement("i"); i.className = "solid"; i.style.width = `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`; i.style.setProperty("--c", colour); return i; }
   const cv = document.createElement("canvas"), H = 6, Wd = 90;
   cv.width = Wd; cv.height = H;
   const g = cv.getContext("2d"); g.fillStyle = colour;
@@ -446,7 +452,7 @@ function select(i, frame = true) {
   sel = i;
   below = i >= 0 ? reach(i, true) : null; above = i >= 0 ? reach(i, false) : null;
   if (view === "page" && i < 0) view = "tree";
-  views(); side(); prompt();
+  views(); side(); prompt(); if (typeof crumbs === "function" && route.name === "tree") crumbs();
   if (view === "page") { facetOn = -1; show(); return; }
   if (view === "ground") { groundUp(); return; }
   if (i < 0) { draw(); return; }
@@ -501,7 +507,7 @@ let picks = [], pick = 0;
 function suggest() {
   const q = cmd.value.trim().toLowerCase();
   picks = [];
-  if (q && !/^(fit|ground|clear|up|ground up|list|tree|page)$/.test(q)) {
+  if (q && !/^(fit|ground|clear|up|ground up|list|tree|page|home|philos|blood|theme philos|theme blood)$/.test(q)) {
     const starts = [], has = [];
     nodes.forEach((d, i) => { const nm = d.name.toLowerCase(); if (nm.startsWith(q)) starts.push(i); else if (nm.includes(q) || d.facets.some((f) => f.toLowerCase().includes(q))) has.push(i); });
     picks = [...starts, ...has].slice(0, 8);
@@ -516,6 +522,9 @@ function run(q) {
   const word = q.trim().toLowerCase();
   if (word === "up" || word === "ground up" || word === "list") { view = "ground"; views(); show(); }
   else if (word === "page" && sel >= 0) { view = "page"; views(); show(); }
+  else if (word === "theme philos" || word === "philos") setTheme("philos");
+  else if (word === "theme blood" || word === "blood") setTheme("blood");
+  else if (word === "home") go({ name: "home" });
   else if (word === "tree") { view = "tree"; views(); show(); }
   else if (word === "fit") fit();
   else if (word === "ground") { oy = canvas.clientHeight - 50; draw(); }
@@ -551,17 +560,27 @@ function inline(t) {
   return esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1 ↗</a>');
 }
-function markdown(md) { // just enough for a lesson: headings, quotes, lists, code, paragraphs
-  const out = []; let para = [], list = [], code = null;
-  const flush = () => { if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`); para = []; if (list.length) out.push(`<ul>${list.map((x) => `<li>${inline(x)}</li>`).join("")}</ul>`); list = []; };
+function markdown(md) { // just enough for a lesson: headings, quotes, lists, tables, code, paragraphs
+  const out = []; let para = [], list = [], code = null, table = [];
+  const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const flushTable = () => {
+    if (!table.length) return;
+    const rows = table.filter((l) => !/^\s*\|?\s*:?-{2,}/.test(l)), head = cells(rows[0] || "");
+    out.push(`<table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows.slice(1).map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+    table = [];
+  };
+  const flush = () => { flushTable(); if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`); para = []; if (list.length) out.push(`<ul>${list.map((x) => `<li>${inline(x)}</li>`).join("")}</ul>`); list = []; };
   for (const line of md.split("\n")) {
     if (code !== null) { if (line.startsWith("```")) { out.push(`<pre>${esc(code.join("\n"))}</pre>`); code = null; } else code.push(line); continue; }
     if (line.startsWith("```")) { flush(); code = []; continue; }
+    if (/^\s*\|.*\|\s*$/.test(line)) { if (para.length || list.length) { const t = table; table = []; flush(); table = t; } table.push(line); continue; }
+    if (table.length) flushTable();
     const h = line.match(/^(#{1,4})\s+(.*)/);
     if (h) { flush(); out.push(`<h4>${inline(h[2])}</h4>`); continue; }
     if (line.startsWith(">")) { flush(); out.push(`<blockquote>${inline(line.replace(/^>\s?/, ""))}</blockquote>`); continue; }
     const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
-    if (li) { if (para.length) flush(); list.push(li[1]); continue; }
+    if (li) { if (para.length) { const keep = list; list = []; flush(); list = keep; } list.push(li[1]); continue; }
+    if (list.length && /^\s+\S/.test(line)) { list[list.length - 1] += " " + line.trim(); continue; } // the item goes on
     if (!line.trim()) { flush(); continue; }
     para.push(line.trim());
   }
@@ -737,6 +756,7 @@ function applyRoute() {
   nav(); show();
 }
 function nav() {
+  crumbs();
   const here = route.name === "tree" ? "tree" : "home";
   $("nav").replaceChildren(...[["home", "home"], ["tree", "tree"]].map(([key, label]) => el("button", {
     class: "tab", role: "tab", "aria-selected": String(here === key), onclick: () => go({ name: key }),
@@ -855,7 +875,7 @@ async function sourceScreen(g) {
   try { src = await getJSON("/api/source/" + enc(route.slug)); srcCache.set(route.slug, src); } catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read it: " + e.message)); return; }
   if (!libCache) getJSON("/api/library").then((L) => { libCache = L; if (route.name === "source") sourceSide(); }).catch(() => {});
   if (route.name !== "source" || route.slug !== src.slug) return;
-  sourceSide();
+  sourceSide(); crumbs();
   const cv = el("canvas", { class: "sample", "aria-label": "the source as a band: each unit a slice as long as its text" });
   const legend = el("p", { class: "sample-key" }, el("i", { style: `background:${C.green}` }), "taught", el("i", { style: `background:${C.yellow}` }), "sitting made",
     el("i", { class: "hatch" }), "untouched", el("i", { style: `background:${C.cyan};height:2px` }), "planned on the tree", el("i", { class: "dotk" }), "your note");
@@ -925,7 +945,7 @@ async function unitScreen(g) {
     info = await getJSON(`/api/unit/${enc(route.slug)}/${route.unit}`);
   } catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read it: " + e.message)); return; }
   if (route.name !== "unit" || route.unit !== info.id) return;
-  unitSide(info);
+  unitSide(info); crumbs();
   const src = srcCache.get(route.slug), k = src.units.findIndex((x) => x.id === info.id);
   const prev = src.units[k - 1], next = src.units[k + 1];
   const text = el("div", { class: "lesson" }); text.innerHTML = info.text ? markdown(info.text) : "<p>this unit has no text.</p>";
@@ -935,6 +955,29 @@ async function unitScreen(g) {
   g.replaceChildren(el("div", { class: "reader" }, el("article", {}, text, stepper), el("aside", { class: "notes" }, el("h3", {}, "your notes"), el("p", {}, "the same notes as alt+n in the app."), noteBox(route.slug, info.id, info.note))));
   $("resultline").replaceChildren(el("b", {}, info.id + "  " + info.title.toLowerCase()), ` · ${kwords(info.words)} · unit ${k + 1} of ${src.units.length}`);
   g.scrollTop = 0;
+}
+
+function crumbs() {
+  const c = $("crumbs"), parts = [["morphe", "#/"]];
+  const src = route.slug ? srcCache.get(route.slug) : null;
+  if (route.name === "source" || route.name === "unit") parts.push([src ? titleOf(src) : route.slug, `#/source/${enc(route.slug)}`]);
+  if (route.name === "unit") parts.push([route.unit + (src && src.units.find((u) => u.id === route.unit) ? " " + (src.units.find((u) => u.id === route.unit).title || "").toLowerCase() : ""), ""]);
+  if (route.name === "tree") { parts.push(["tree", "#/tree"]); if (sel >= 0) parts.push([nodes[sel].name.toLowerCase(), ""]); }
+  c.replaceChildren(...parts.flatMap(([label, href], k) => {
+    const last = k === parts.length - 1;
+    const node = last && k > 0 ? el("span", { class: "here" }, label) : el("a", { href: href || "#/" }, label);
+    return k ? [el("i", {}, "›"), node] : [node];
+  }));
+}
+function themePick() {
+  $("themepick").replaceChildren("theme", ...[["blood", "blood"], ["philos", "philos"]].map(([key, label]) => el("button", {
+    "aria-pressed": String((philos() ? "philos" : "blood") === key), onclick: () => setTheme(key),
+  }, label)));
+}
+function setTheme(t) {
+  if (t === "philos") document.documentElement.dataset.theme = "philos"; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem("morphe-theme", t); } catch {}
+  readColours(); themePick(); show();
 }
 
 function renderScreen() {
@@ -947,4 +990,4 @@ addEventListener("keydown", (e) => {
 });
 
 await document.fonts.ready;
-views(); tabs(); resize(); fit(); applyRoute();
+views(); tabs(); themePick(); resize(); fit(); applyRoute();

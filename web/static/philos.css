@@ -1,0 +1,161 @@
+/* Philos, as a theme of the Blood frontend (2026-12-27), after apps/web/src/app/philos.css: the whole window dark with a
+   faint white grid, thin white lines, yellow capitals in a heavy grotesque, numbered mono labels in yellow, panels with
+   a numbered head, stage marks with a coloured strip on top, solid 4px bars, the console line at the foot with the
+   breadcrumbs. No rounded corners, no lifted shadows, colour only where it means something. */
+html[data-theme="philos"] {
+  --bg: #0b0b0c;
+  --raise: #18181b;
+  --panel: rgba(17, 17, 19, 0.92);
+  --ink: #f2f2ee;
+  --ink2: #9a9a94;
+  --ink3: #5a5a58;
+  --line: rgba(242, 242, 238, 0.8);
+  --hair: rgba(242, 242, 238, 0.14);
+  --head: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+  --body: "Inter", "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+html[data-theme="philos"] body {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--bg);
+  font-size: 14px;
+}
+html[data-theme="philos"] body::before, html[data-theme="philos"] .grain { display: none; }
+html[data-theme="philos"] ::selection { background: var(--yellow); color: #0b0b0c; }
+html[data-theme="philos"] :focus-visible { outline: 1px solid var(--yellow); outline-offset: 2px; }
+
+/* the frame: the work, then the console line; the label column becomes a bordered panel at the left */
+html[data-theme="philos"] .app { grid-template: "side main" 1fr "console console" 32px / minmax(290px, 23vw) 1fr; gap: 0; }
+html[data-theme="philos"] .side { margin: 14px 0 14px 14px; padding: 16px 18px 24px; border: 1px solid var(--line); background: var(--panel); }
+html[data-theme="philos"] .main { padding: 14px 18px 0 14px; }
+
+/* type: yellow capitals in the grotesque; numbered mono labels */
+html[data-theme="philos"] .wordmark { font: 800 34px/1 var(--head); color: var(--yellow); filter: none; letter-spacing: -0.01em; margin-bottom: 18px; }
+html[data-theme="philos"] .wordmark i { color: var(--ink); }
+html[data-theme="philos"] h2 { font: 800 15px/1.2 var(--head); font-stretch: normal; letter-spacing: 0; text-transform: none; color: var(--ink); margin: 26px 0 8px;
+  padding-top: 10px; border-top: 1px solid var(--hair); }
+html[data-theme="philos"] h2.concept { font: 800 26px/1.02 var(--head); color: var(--yellow); text-transform: uppercase; border: 0; padding: 0; margin: 0 0 12px; letter-spacing: -0.005em; }
+html[data-theme="philos"] .lede, html[data-theme="philos"] .copy { font-family: var(--body); }
+html[data-theme="philos"] .copy { color: var(--ink2); font-size: 13.5px; }
+html[data-theme="philos"] .back { font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink2); margin-bottom: 18px; }
+html[data-theme="philos"] .back:hover { color: var(--yellow); }
+html[data-theme="philos"] .go { color: var(--ink); font-family: var(--body); text-decoration: underline 1px var(--hair); text-underline-offset: 4px; }
+html[data-theme="philos"] .go:hover { color: var(--yellow); text-decoration-color: var(--yellow); }
+
+/* chips: flat labels with a coloured strip on top, never torn tape */
+html[data-theme="philos"] .chip { clip-path: none !important; background: transparent; color: var(--ink); border: 1px solid var(--hair); border-top: 2px solid var(--c, var(--ink));
+  font: 10.5px/1.6 var(--mono); letter-spacing: .08em; padding: 0 6px; }
+html[data-theme="philos"] .chip.ghost { border-top-color: var(--hair); color: var(--ink2); }
+
+/* tabs: segments with a coloured top edge; the chosen one filled */
+html[data-theme="philos"] .top { gap: 8px; row-gap: 8px; align-items: center; }
+html[data-theme="philos"] .tabs { gap: 2px !important; padding: 2px; border: 1px solid var(--hair); }
+html[data-theme="philos"] .tab { font: 700 12.5px var(--body); letter-spacing: 0; text-transform: none; color: var(--ink2); padding: 4px 10px; }
+html[data-theme="philos"] .tab::after { display: none; }
+html[data-theme="philos"] .tab:hover { color: var(--ink); }
+html[data-theme="philos"] .tab[aria-selected="true"] { background: var(--k, var(--yellow)); color: #0b0b0c; }
+html[data-theme="philos"] .tab[aria-selected="true"] .count { color: #0b0b0c; }
+html[data-theme="philos"] .tab .count { font: 10.5px var(--mono); }
+html[data-theme="philos"] .tabsep { display: none; }
+html[data-theme="philos"] .links { font: 11px var(--mono); padding-bottom: 0; }
+html[data-theme="philos"] .prompt-line { font: 11.5px var(--mono); color: var(--ink2); margin-top: 10px; }
+html[data-theme="philos"] .prompt-line .tri { color: var(--yellow); }
+html[data-theme="philos"] .result-line { font: 11.5px var(--mono); }
+html[data-theme="philos"] .hint::before { color: var(--yellow); }
+
+/* sections become panels with a numbered head */
+html[data-theme="philos"] .ground { counter-reset: fig; }
+html[data-theme="philos"] .psec { display: block; padding: 0; margin: 0 0 14px; border: 1px solid var(--line); background: var(--panel); }
+html[data-theme="philos"] .plab { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--hair); }
+html[data-theme="philos"] .plab h3 { font: 800 16px var(--head); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0; }
+html[data-theme="philos"] .plab h3::first-letter { text-transform: uppercase; }
+html[data-theme="philos"] .plab h3::before { counter-increment: fig; content: "FIG. " counter(fig); font: 11px var(--mono); color: var(--yellow); margin-right: 10px; }
+html[data-theme="philos"] .plab p { margin-left: auto; font: 11px var(--mono); color: var(--ink2); }
+html[data-theme="philos"] .pbody { padding: 12px; max-width: none; }
+html[data-theme="philos"] .psec.tight { margin-bottom: 10px; }
+html[data-theme="philos"] .gu-row { border-top: 1px solid var(--hair); }
+html[data-theme="philos"] .gu-label h3 { font: 800 15px var(--head); letter-spacing: 0; color: var(--yellow); text-transform: uppercase; }
+
+/* home: the four stages as Philos's funnel cards */
+html[data-theme="philos"] .flow { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; }
+html[data-theme="philos"] .flow-row { position: relative; grid-template-columns: auto 1fr auto; grid-template-areas: "n name count" "bar bar bar" "line line line"; gap: 4px 8px;
+  padding: 9px 10px; border: 1px solid var(--hair); background: var(--bg); }
+html[data-theme="philos"] .flow-row::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 3px; background: var(--c); }
+html[data-theme="philos"] .flow-row:not(:last-child)::after { content: "→"; position: absolute; right: -17px; top: 50%; transform: translateY(-50%); font: 700 14px var(--mono); color: var(--ink2); }
+html[data-theme="philos"] .flow-n { grid-area: n; color: var(--c); font-family: var(--mono); }
+html[data-theme="philos"] .flow-row b { grid-area: name; font: 800 16px var(--head); letter-spacing: 0; text-transform: capitalize; }
+html[data-theme="philos"] .flow-c { grid-area: count; font-family: var(--mono); font-size: 11px; }
+html[data-theme="philos"] .flow-c b { font: 800 22px var(--head); color: var(--c); }
+html[data-theme="philos"] .flow-row .track { grid-area: bar; height: 4px; }
+html[data-theme="philos"] .flow-line { grid-area: line; font: 11px var(--mono); color: var(--ink2); }
+
+/* bars: solid and thin */
+html[data-theme="philos"] .track { background: var(--hair); height: 4px !important; }
+html[data-theme="philos"] .track i.solid { position: absolute; inset: 0 auto 0 0; background: var(--c); }
+html[data-theme="philos"] .bars { gap: 6px 12px; font-family: var(--mono); font-size: 11px; }
+
+/* lists */
+html[data-theme="philos"] .rows button, html[data-theme="philos"] .units button, html[data-theme="philos"] .srcs button { font-family: var(--body); }
+html[data-theme="philos"] .rows button::before { content: "■"; font-size: 8px; color: var(--k, var(--ink3)); }
+html[data-theme="philos"] .pick li button { padding: 7px 0; }
+html[data-theme="philos"] .pick-t { font-weight: 600; }
+html[data-theme="philos"] .pick-go { display: inline-flex; justify-content: center; padding: 4px 10px; background: var(--yellow); color: #0b0b0c; font: 700 11.5px var(--mono); }
+html[data-theme="philos"] .pick li button:hover .pick-t, html[data-theme="philos"] .srcs button:hover .srcs-t, html[data-theme="philos"] .units button:hover .u-t { color: var(--yellow); }
+html[data-theme="philos"] .shelf h4 { font: 700 10.5px var(--mono); letter-spacing: .12em; color: var(--ink2); }
+html[data-theme="philos"] .marks i { width: 8px; height: 8px; }
+html[data-theme="philos"] .u-id, html[data-theme="philos"] .units small, html[data-theme="philos"] .srcs small { font-family: var(--mono); }
+html[data-theme="philos"] .act { font: 700 11.5px var(--mono); color: #0b0b0c; background: var(--green); padding: 3px 10px; display: inline-block; }
+html[data-theme="philos"] .act:hover { text-decoration: none; background: #7cf09a; }
+html[data-theme="philos"] .act[disabled] { background: var(--hair); color: var(--ink2); }
+html[data-theme="philos"] .act.open { background: var(--yellow); color: #0b0b0c; }
+html[data-theme="philos"] .stepper .act { background: transparent; color: var(--ink2); border: 1px solid var(--hair); font-weight: 400; }
+html[data-theme="philos"] .stepper .act:hover { color: var(--ink); border-color: var(--line); }
+
+/* reading */
+html[data-theme="philos"] .lesson { font-family: var(--body); font-size: 15px; line-height: 1.7; color: #d6d6d0; }
+html[data-theme="philos"] .lesson h4 { font: 800 18px var(--head); letter-spacing: 0; text-transform: none; color: var(--yellow); }
+html[data-theme="philos"] .lesson code { font-family: var(--mono); font-size: 13px; color: var(--cyan); }
+html[data-theme="philos"] .lesson pre { font-family: var(--mono); border: 1px solid var(--hair); background: #070708; }
+html[data-theme="philos"] .reader .notes { border: 1px solid var(--line); background: var(--panel); padding: 10px 12px; }
+html[data-theme="philos"] .reader .notes h3 { font: 800 16px var(--head); letter-spacing: 0; text-transform: none; }
+html[data-theme="philos"] .notebox textarea { font-family: var(--body); border: 1px solid var(--hair); border-left: 3px solid var(--green); background: #070708; }
+html[data-theme="philos"] .specimen blockquote { border: 1px solid var(--hair); background: #070708; font-family: var(--body); }
+html[data-theme="philos"] .facets li b { font-family: var(--body); font-weight: 600; }
+
+/* the console line: breadcrumbs, a yellow prompt, the list above with a yellow edge */
+html[data-theme="philos"] .console { padding: 0 12px; gap: 14px; border-top: 1px solid var(--line); background: #070708; font: 12.5px var(--mono); }
+html[data-theme="philos"] .console:focus-within { border-top-color: var(--yellow); }
+html[data-theme="philos"] .crumbs { display: flex; }
+html[data-theme="philos"] .caret { color: var(--yellow); font: 700 12.5px var(--mono); }
+html[data-theme="philos"] .caret::before { content: ">"; }
+html[data-theme="philos"] .caret { font-size: 0; }
+html[data-theme="philos"] .caret::before { font-size: 12.5px; }
+html[data-theme="philos"] #cmd { font: 12.5px var(--mono); }
+html[data-theme="philos"] #cmd::placeholder { color: #5a5a58; }
+html[data-theme="philos"] .keys { font: 11px var(--mono); color: #5a5a58; }
+html[data-theme="philos"] kbd { border: 1px solid var(--hair); padding: 0 4px; color: var(--ink2); }
+html[data-theme="philos"] kbd::before, html[data-theme="philos"] kbd::after { content: none; }
+html[data-theme="philos"] .suggest { left: 0; right: 0; min-width: 0; margin: 0; padding: 4px 0; background: #0d0d0f; border-top: 1px solid var(--yellow); box-shadow: 0 -18px 40px rgba(0, 0, 0, 0.6); }
+html[data-theme="philos"] .suggest li { padding: 5px 14px; font-family: var(--mono); }
+html[data-theme="philos"] .suggest li::before { content: "CONCEPT"; font-size: 10.5px; letter-spacing: .08em; color: var(--cyan); width: 76px; flex: none; }
+html[data-theme="philos"] .suggest li[aria-selected="true"] { background: rgba(255, 200, 61, 0.12); box-shadow: inset 3px 0 0 var(--yellow); color: var(--ink); }
+html[data-theme="philos"] .suggest li[aria-selected="true"]::before { content: "CONCEPT"; color: var(--cyan); }
+
+/* the plate and the band keep their drawings; their captions take the theme */
+html[data-theme="philos"] .plate-cap, html[data-theme="philos"] .sample-key { font-family: var(--mono); }
+html[data-theme="philos"] .samplebox { border: 1px solid var(--line); background: var(--panel); padding: 10px 12px 12px; margin-bottom: 14px; }
+html[data-theme="philos"] .platebox { border: 1px solid var(--line); background: var(--panel); margin-bottom: 14px; }
+
+/* the breadcrumbs exist in both themes' markup; only Philos shows them */
+.crumbs { display: none; align-items: center; gap: 0; white-space: nowrap; overflow: hidden; color: var(--ink2); max-width: 46%; }
+.crumbs a { color: var(--ink2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
+.crumbs a:hover { color: var(--ink); }
+.crumbs a:first-child { color: var(--yellow); font-weight: 700; }
+.crumbs i { font-style: normal; margin: 0 6px; opacity: .5; }
+.crumbs .here { color: var(--ink); overflow: hidden; text-overflow: ellipsis; max-width: 32ch; }
+.theme-pick { display: inline-flex; gap: 6px; align-items: baseline; }
+.theme-pick button { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink3); font: inherit; }
+.theme-pick button[aria-pressed="true"] { color: var(--ink); }
+html[data-theme="philos"] .theme-pick button[aria-pressed="true"] { color: var(--yellow); }
