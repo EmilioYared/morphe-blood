@@ -1,0 +1,46 @@
+namespace claude
+
+// claude-ask --model M [--system-file F] --message-file F [--timeout S]
+// One turn, printed as {"text", "json", "cost_usd", "input_tokens", "cached_tokens", "output_tokens", "model", "error"}:
+// `json` is the object found in the text (null when none), as `prereq.ask` reads it.
+
+fn flag(args: Vec<str>, name: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == name && i + 1 < args.len() {
+            return args[i + 1].clone()
+        }
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if flag(args, "--message-file").is_empty() {
+        std.sys.Stdio.write_out("claude-ask --model M [--system-file F] --message-file F [--timeout S]\n")?
+        return 2
+    }
+    let message = std.sys.Fs.read_text(flag(args, "--message-file"))?
+    let system = if flag(args, "--system-file").is_empty() { "" } else { std.sys.Fs.read_text(flag(args, "--system-file"))? }
+    let timeout = std.num.parse_u64(flag(args, "--timeout")) catch { _ => 900 }
+    let r = complete(message, system, flag(args, "--model"), timeout)?
+    let ks: buf<str> = std.buf.new()
+    let vs: buf<std.json.Value> = std.buf.new()
+    for k in ["text", "model", "error"] {
+        std.buf.push(mut ks, k.clone())
+    }
+    std.buf.push(mut vs, std.json.Value.Str { value: r.text.clone() })
+    std.buf.push(mut vs, std.json.Value.Str { value: r.model.clone() })
+    std.buf.push(mut vs, std.json.Value.Str { value: r.error.clone() })
+    std.buf.push(mut ks, "cost_usd")
+    std.buf.push(mut vs, std.json.Value.from_f64(r.cost_usd))
+    std.buf.push(mut ks, "input_tokens")
+    std.buf.push(mut vs, std.json.Value.from_u64(r.input_tokens))
+    std.buf.push(mut ks, "cached_tokens")
+    std.buf.push(mut vs, std.json.Value.from_u64(r.cached_tokens))
+    std.buf.push(mut ks, "output_tokens")
+    std.buf.push(mut vs, std.json.Value.from_u64(r.output_tokens))
+    std.buf.push(mut ks, "json")
+    std.buf.push(mut vs, extract_json(r.text) ?? std.json.Value.Null)
+    std.sys.Stdio.write_out("${std.json.Value.Object { keys: ks, values: vs }.encode()}\n")?
+    if r.error.is_empty() { 0 } else { 1 }
+}

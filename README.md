@@ -6,6 +6,7 @@ that MORPHE's Python pipeline calls, with Python's version kept as the fallback:
 
 - `neutral/`: finds a concept's neutral references (Wikipedia, Wikibooks, language references, specifications,
   encyclopedias) and reads their text, politely (one request a second per site, shared across processes).
+- `claude/`: one turn with Claude through the signed-in `claude` CLI, every tool off, in a clean context.
 - `tree/`: checks the prerequisite tree and folds concepts that share a reference, writing the tree exactly as Python does.
 
 Build: `blood build -o neutral.exe` in `neutral/`, `blood build -o tree.exe` in `tree/` (Blood 0.0.25; paths are set
@@ -27,6 +28,7 @@ See `docs/research/README.md` for why.
 
 | Piece | Replaces | State |
 |---|---|---|
+| `claude/` | `claude_cli.complete` and `common.extract_json` (one model turn, the object in its reply) | **In use** (2026-12-27): planning's `prereq.ask` calls `claude-ask.exe`; Python's call for a local model, tools, or a failure |
 | `tree/` | `prereq.check` and `prereq.fold_same_ref` (the tree's integrity, and folding nodes that share a reference) | **In use** for `fold` (2026-12-27); `check` ported, not wired (in-process Python is faster than starting a program for it) |
 | `neutral/` | `services/ingest/pipeline/neutral.py` (the neutral-source readers) | **In use** (2026-12-27): `neutral.py` calls `neutral.exe` for `options` and `fetch`; Python's readers are the fallback (`MORPHE_BLOOD=0` to force them) |
 
@@ -108,3 +110,14 @@ byte; `check` gives the same 6 problems; `fold`, on a copy where 4 pairs were ma
 node and a would-be self-loop), folded the same 4 and wrote an identical file. The port found real data problems: the
 tree has **6 cycles** (Mutex and Condition variable needing each other, Binary heap and Heap property, Deadlock and
 Dining philosophers...), which nothing in planning reports today. Build 4 s; a check round 0.2 to 0.5 s.
+
+**claude: the model call** (`blood/claude`, about 250 lines, 3 tests), the first layer of the planner's port. The same
+clean call as Python's: the brief in a file, the message in a file, every tool off, an empty working folder, local
+settings only, auto-memory off. Blood's process `Command` has no stdin and replaces the whole environment, so the call
+goes through `cmd.exe` (`Command.win_shell`), which sets the one variable and redirects the message. 2 rounds (one
+function's name, which the refusal suggested), tests passed first time. A live call through each: **the same 724
+cached tokens** (only the brief: no CLAUDE.md, memory or tools rode along), the same JSON extraction, no temporary
+files left. `prereq.ask` uses it, so every planning call goes through Blood.
+
+Next for the planner: the placing step (`_Place.place` and `commit`: by id, by name, by shared reference, or a new
+node), then the embedding of nearby concepts (Ollama), then the orchestration with its four workers.

@@ -1,0 +1,233 @@
+﻿namespace claude
+
+// Claude through the `claude` CLI that is already installed and signed in (services/ingest/pipeline/claude_cli.py,
+// `complete`), in Blood (2026-12-27). The same arrangement, each detail paid for once already:
+// - the brief goes in a file (`--system-prompt-file`), which replaces Claude Code's own system prompt;
+// - the message goes in a file read on stdin (Windows caps a command line near 32,000 characters);
+// - every tool is off (a model given readers went looking through the repo, 130,000 input tokens for one turn);
+// - a clean call: an empty working folder, only local settings, auto-memory off, so no CLAUDE.md, rules or memory
+//   ride along;
+// - cache traffic is kept apart from fresh input.
+// Blood's `Command` has no stdin and replaces the whole environment, so the call runs through cmd.exe, which sets the
+// one variable and redirects the message.
+
+pub const DISALLOWED: str = "Bash,Write,Edit,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,BashOutput,KillShell,SlashCommand,ExitPlanMode,ListMcpResourcesTool,ReadMcpResourceTool"
+
+// One turn's answer; `error` says why there is none (empty when there is).
+pub struct Reply {
+    pub text: str
+    pub cost_usd: f64
+    pub input_tokens: u64
+    pub cached_tokens: u64
+    pub output_tokens: u64
+    pub model: str
+    pub error: str
+}
+
+fn failed(why: str) -> Reply {
+    Reply { text: "", cost_usd: 0.0, input_tokens: 0, cached_tokens: 0, output_tokens: 0, model: "", error: why.clone() }
+}
+
+fn temp() -> str needs { std.sys.Env } {
+    std.os.env("TEMP") catch { _ => "C:/Windows/Temp" }
+}
+
+fn num(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+}
+
+// The command cmd.exe runs (without the redirect of the message).
+pub fn command_line(brief: str, model: str) -> str {
+    let raw = "set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1&& claude -p --output-format json --disable-slash-commands --disallowed-tools ${DISALLOWED}"
+    if !brief.is_empty() {
+        raw.push(" --system-prompt-file \"${brief}\"")
+    }
+    if !model.trim().is_empty() {
+        raw.push(" --model ${model.trim()}")
+    }
+    raw.push(" --setting-sources local --tools \"\"")
+    raw
+}
+
+// The CLI's JSON answer read: the text, what it cost, which model answered.
+pub fn read_reply(stdout: str, stderr: str) -> Reply {
+    if stdout.trim().is_empty() {
+        let err = stderr.trim()
+        return failed(if err.is_empty() { "claude exited and said nothing" } else { err[0..err.floor_char_boundary(std.num.min(600, err.len()))].clone() })
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(stdout)
+    let .Some(v) = parsed else {
+        return failed("could not read the reply as JSON: ${stdout[0..stdout.floor_char_boundary(std.num.min(300, stdout.len()))]}")
+    }
+    let text = if v.get_view("result") is .Some(r) { r.as_str() ?? "" } else { "" }
+    let is_error = if v.get_view("is_error") is .Some(e) { e.as_bool() ?? false } else { false }
+    if is_error {
+        return failed(if text.is_empty() { "claude reported an error with no message" } else { text })
+    }
+    let usage = if v.get_view("usage") is .Some(u) { u.to_owned() } else { std.json.Value.Null }
+    let model = ""
+    if v.get_view("modelUsage") is .Some(m) {
+        match m {
+            .Object { keys, .. } => {
+                let ks = std.buf.view_of(keys)
+                if ks.len() > 0 {
+                    model = ks[0].clone()
+                }
+            }
+            _ => {}
+        }
+    }
+    Reply {
+        text: text,
+        cost_usd: if v.get_view("total_cost_usd") is .Some(c) { c.as_f64() ?? 0.0 } else { 0.0 },
+        input_tokens: num(usage, "input_tokens"),
+        cached_tokens: num(usage, "cache_read_input_tokens") + num(usage, "cache_creation_input_tokens"),
+        output_tokens: num(usage, "output_tokens"),
+        model: model,
+        error: "",
+    }
+}
+
+// One turn: `message` with `system` as the brief, answered by `model` (sonnet, haiku, opus...), within `timeout_s`.
+pub fn complete(message: str, system: str, model: str, timeout_s: u64) -> Reply needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = temp()
+    let tag = "${std.time.wall_ns()}"
+    let clean = "${dir}\\ke-claude-clean"
+    std.sys.Fs.make_dir_all(clean)?
+    let brief = if system.trim().is_empty() { "" } else { "${dir}\\ke-brief-${tag}.md" }
+    if !brief.is_empty() {
+        std.sys.write_text(brief, system)?
+    }
+    let msg = "${dir}\\ke-msg-${tag}.txt"
+    std.sys.write_text(msg, message)?
+    let comspec = std.os.env("ComSpec") catch { _ => "C:\\Windows\\System32\\cmd.exe" }
+    let cmd = std.sys.Command.win_shell(comspec, "${command_line(brief, model)} < \"${msg}\"")
+    cmd.cwd = clean
+    cmd.timeout_ns = timeout_s * 1_000_000_000
+    let reply = try {
+        let out = std.sys.Process.run(cmd)?
+        read_reply(out.stdout, out.stderr)
+    } catch {
+        std.sys.Nonzero { output } => read_reply(output.stdout, output.stderr)
+        std.sys.IoError { .. } => failed("claude did not run or did not answer within ${timeout_s}s")
+    }
+    if !brief.is_empty() {
+        std.sys.Fs.remove(brief) catch { _ => {} }
+    }
+    std.sys.Fs.remove(msg) catch { _ => {} }
+    reply
+}
+
+// --- the JSON object in a reply, however it was wrapped (common.extract_json)
+
+fn is_space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13 || b == 12 || b == 11
+}
+
+fn parse_obj(s: str) -> Option<std.json.Value> {
+    let v: Option<std.json.Value> = try std.json.Value.parse(s)
+    if v is .Some(x) {
+        if x.is_object() {
+            return .Some(x)
+        }
+    }
+    .None
+}
+
+// A fenced ```json {...} ``` first; else the first balanced {...} that reads as JSON.
+pub fn extract_json(reply: str) -> Option<std.json.Value> {
+    // The fence: ``` then "json" maybe, spaces, "{" ... the first "}" followed by spaces and ```.
+    let from: u64 = 0
+    while from < reply.len() {
+        let f = reply.find_from("```", from) ?? std.u64.MAX
+        if f == std.u64.MAX {
+            break
+        }
+        let i = f + 3
+        if i + 4 <= reply.len() && reply.byte(i) == 106 && reply.byte(i + 1) == 115 && reply.byte(i + 2) == 111 && reply.byte(i + 3) == 110 {
+            i += 4
+        }
+        while i < reply.len() && is_space(reply.byte(i)) {
+            i += 1
+        }
+        if i < reply.len() && reply.byte(i) == 123 {
+            let j = i
+            let matched = false
+            while j < reply.len() {
+                if reply.byte(j) == 125 {
+                    let k = j + 1
+                    while k < reply.len() && is_space(reply.byte(k)) {
+                        k += 1
+                    }
+                    if k + 3 <= reply.len() && reply.byte(k) == 96 && reply.byte(k + 1) == 96 && reply.byte(k + 2) == 96 {
+                        if parse_obj(reply[i..j + 1].clone()) is .Some(v) {
+                            return .Some(v)
+                        }
+                        matched = true
+                        break
+                    }
+                }
+                j += 1
+            }
+            if matched {
+                break
+            }
+        }
+        from = f + 1
+    }
+    // The first balanced object that reads.
+    let start = reply.find("{") ?? std.u64.MAX
+    while start != std.u64.MAX {
+        let depth: u64 = 0
+        let in_str = false
+        let esc = false
+        let i = start
+        while i < reply.len() {
+            let ch: u8 = reply.byte(i)
+            if in_str {
+                if esc {
+                    esc = false
+                } else if ch == 92 {
+                    esc = true
+                } else if ch == 34 {
+                    in_str = false
+                }
+            } else if ch == 34 {
+                in_str = true
+            } else if ch == 123 {
+                depth += 1
+            } else if ch == 125 {
+                depth -= 1
+                if depth == 0 {
+                    if parse_obj(reply[start..i + 1].clone()) is .Some(v) {
+                        return .Some(v)
+                    }
+                    break
+                }
+            }
+            i += 1
+        }
+        start = reply.find_from("{", start + 1) ?? std.u64.MAX
+    }
+    .None
+}
+
+test "a reply's object is found, fenced or not" {
+    let a = extract_json("Here it is:\n```json\n{\"concepts\": [{\"name\": \"Heap\"}]}\n```\nDone.") ?? std.json.Value.Null
+    assert a.is_object() && a.len() == 1
+    let b = extract_json("Sure. {\"a\": \"x}y\", \"b\": {\"c\": 1}} trailing") ?? std.json.Value.Null
+    assert b.is_object() && b.len() == 2
+    assert extract_json("no object here") is .None
+}
+
+test "the CLI's answer is read" {
+    let r = read_reply(r#"{"type":"result","is_error":false,"result":"hello","total_cost_usd":0.0123,"usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":7},"modelUsage":{"claude-sonnet-5-5":{}}}"#, "")
+    assert r.error.is_empty() && r.text == "hello" && r.cached_tokens == 120 && r.output_tokens == 7 && r.model == "claude-sonnet-5-5"
+    assert !read_reply(r#"{"is_error":true,"result":"Credit balance is too low"}"#, "").error.is_empty()
+    assert read_reply("", "not signed in").error == "not signed in"
+}
+
+test "the command keeps every tool off and the brief in a file" {
+    let c = command_line("C:\\t\\b.md", "sonnet")
+    assert c.contains("--disallowed-tools Bash,Write") && c.contains("--system-prompt-file \"C:\\t\\b.md\"") && c.contains("--model sonnet") && c.contains("--tools \"\"")
+}
