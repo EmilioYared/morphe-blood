@@ -62,7 +62,7 @@ const toScreen = (i) => [X[i] * scale + ox, Y[i] * scale + oy];
 
 function resize() { dpr = devicePixelRatio || 1; canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr; draw(); }
 function fit(ids = null) {
-  const list = ids || [...Array(n).keys()].filter(visible);
+  const list = ids || (tab === "cycles" ? cycles : [...Array(n).keys()].filter(visible));
   if (!list.length) return;
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const i of list) { x0 = Math.min(x0, X[i]); x1 = Math.max(x1, X[i]); y0 = Math.min(y0, Y[i]); y1 = Math.max(y1, Y[i]); }
@@ -149,17 +149,20 @@ function draw() {
       else if (above[i]) { rank = up[sel].includes(i) ? 1 : 2; colour = C.yellow; }
       else colour = "rgba(104,104,104,0.35)";
     } else if (tab === "cycles") { colour = cyc(i) ? C.red : "rgba(104,104,104,0.35)"; rank = cyc(i) ? 1 : 3; }
-    else if (tab === "known" || nodes[i].known) { colour = nodes[i].known ? C.green : colour; }
+    else if (tab === "known") { colour = nodes[i].known ? C.green : "rgba(104,104,104,0.35)"; rank = nodes[i].known && scale > 0.6 ? 2 : 3; }
+    else if (nodes[i].known) colour = C.green;
     if (i === hover && rank > 1) rank = 1;
     todo.push([rank, i, x, y, colour]);
   }
   todo.sort((p, q) => p[0] - q[0]);
   for (const [rank, i, x, y, colour] of todo) {
-    const showWord = words && (rank < 3 || scale > 1.25 || !lit);
+    const showWord = rank <= 1 || (words && (rank < 3 || scale > 1.25 || !lit));
     if (!showWord) {
-      ctx.fillStyle = cyc(i) ? C.red : nodes[i].known ? C.green : srcOf(i)[1];
-      ctx.globalAlpha = lit ? 0.25 : 0.9;
-      ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      const focus = tab === "cycles" ? cyc(i) : tab === "known" ? nodes[i].known : true; // off-topic specks go grey
+      ctx.fillStyle = !focus ? C.ink3 : cyc(i) ? C.red : nodes[i].known ? C.green : srcOf(i)[1];
+      ctx.globalAlpha = lit || !focus ? 0.3 : 0.9;
+      if (cyc(i) && focus) { ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillStyle = C.bg; ctx.fillRect(x - 1, y - 1, 2, 2); } // a cycle: a hollow square
+      else ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
       ctx.globalAlpha = 1;
       continue;
     }
