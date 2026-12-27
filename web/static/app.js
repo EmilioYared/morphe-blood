@@ -16,7 +16,14 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const k of kids) if (k != null) e.append(k);
   return e;
 };
-const chip = (text, colour) => el("span", { class: "chip " + colour }, text);
+let chipSeed = 1;
+const rnd = (k) => { const v = Math.sin(k * 91.17 + 3.3) * 43758.5453; return v - Math.floor(v); };
+function torn(seed) { // a strip of tape: straight top and bottom, ragged ends
+  const L = [], R = [];
+  for (let k = 0; k <= 6; k++) { const y = (k / 6) * 100; L.push(`${(rnd(seed + k) * 3.5).toFixed(1)}px ${y}%`); R.push(`calc(100% - ${(rnd(seed + 40 + k) * 3.5).toFixed(1)}px) ${100 - y}%`); }
+  return `polygon(${L.join(",")},${R.join(",")})`;
+}
+const chip = (text, colour) => { const c = el("span", { class: "chip " + colour }, text); c.style.clipPath = torn(chipSeed++ * 7); return c; };
 const short = (s) => s.replace(/^Internship /, "").replace(/-the-complete-explanation$/, "").replace(/ - .*$/, "").toLowerCase();
 
 // ---- data and layout
@@ -92,98 +99,151 @@ function stampedRect(x, y, w, h, colour) {
   ctx.restore();
 }
 
+// A glow field, drawn small, then dithered (Bayer 4x4) and scaled up without smoothing: light as halftone, like theirs.
+const glow = document.createElement("canvas"), gctx = glow.getContext("2d", { willReadFrequently: true });
+const G = 2; // screen pixels per glow pixel
+const hub = (i) => Math.min(1, Math.sqrt(up[i].length) / 3.2); // more built on it: brighter
+let pulse = 1;
+
+function glowLayer(w, h) {
+  const gw = Math.ceil(w / G), gh = Math.ceil(h / G);
+  if (glow.width !== gw || glow.height !== gh) { glow.width = gw; glow.height = gh; }
+  gctx.globalCompositeOperation = "source-over";
+  gctx.fillStyle = "#000"; gctx.fillRect(0, 0, gw, gh);
+  gctx.globalCompositeOperation = "lighter";
+  const lit = sel >= 0;
+  // the ground: a low horizon of light
+  const gy = oy / G;
+  if (gy > -40 && gy < gh + 40) {
+    const band = gctx.createLinearGradient(0, gy - 16, 0, gy + 6);
+    band.addColorStop(0, "rgba(255,255,255,0)"); band.addColorStop(0.8, `rgba(255,255,255,${lit ? 0.05 : 0.1})`); band.addColorStop(1, "rgba(255,255,255,0)");
+    gctx.fillStyle = band; gctx.fillRect(0, gy - 16, gw, 22);
+  }
+  const blob = (x, y, r, rgb, a) => {
+    const g = gctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(0.35, `rgba(${rgb},${a * 0.45})`); g.addColorStop(1, `rgba(${rgb},0)`);
+    gctx.fillStyle = g; gctx.beginPath(); gctx.arc(x, y, r, 0, Math.PI * 2); gctx.fill();
+  };
+  const rs = Math.max(0.6, Math.min(2.2, scale));
+  for (let i = 0; i < n; i++) {
+    if (!visible(i)) continue;
+    const x = (X[i] * scale + ox) / G, y = (Y[i] * scale + oy) / G;
+    if (x < -30 || x > gw + 30 || y < -30 || y > gh + 30) continue;
+    let rgb = "255,255,255", a = 0.08 + 0.3 * hub(i), r = (5 + 12 * hub(i)) * rs;
+    if (lit) {
+      if (i === sel) { a = 0.9; r = 20 * rs; }
+      else if (below[i]) { rgb = "79,209,255"; a = 0.32 + 0.3 * hub(i); r = (5 + 7 * hub(i)) * rs; }
+      else if (above[i]) { rgb = "255,200,61"; a = 0.32 + 0.3 * hub(i); r = (5 + 7 * hub(i)) * rs; }
+      else a *= 0.35;
+    } else if (tab === "cycles") { if (cyc(i)) { rgb = "255,90,90"; a = 0.55; r = 9 * rs; } else a *= 0.3; }
+    else if (tab === "known") { if (nodes[i].known) { rgb = "91,227,125"; a = 0.45; r = 7 * rs; } else a *= 0.3; }
+    blob(x, y, r, rgb, a);
+  }
+  // dither: each glow pixel on or off against the Bayer threshold, keeping its hue at full strength
+  const img = gctx.getImageData(0, 0, gw, gh), d = img.data;
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const k = (y * gw + x) * 4, m = Math.max(d[k], d[k + 1], d[k + 2]);
+    const on = m > 4 && (m / 255) * 17 > BAYER[(y & 3) * 4 + (x & 3)] + rnd(x * 7 + y * 131) * 0.6;
+    if (on) { const f = 255 / m; d[k] *= f; d[k + 1] *= f; d[k + 2] *= f; d[k + 3] = 255 * Math.min(1, 0.35 + m / 255); } else d[k + 3] = 0;
+  }
+  gctx.putImageData(img, 0, 0);
+}
+
+function sparkle(x, y, size, colour) { // four-pointed, like their "first, 28 ms"
+  ctx.save(); ctx.fillStyle = colour; ctx.globalAlpha = 0.95;
+  ctx.beginPath();
+  ctx.moveTo(x, y - size); ctx.quadraticCurveTo(x, y, x + size, y); ctx.quadraticCurveTo(x, y, x, y + size); ctx.quadraticCurveTo(x, y, x - size, y); ctx.quadraticCurveTo(x, y, x, y - size);
+  ctx.fill(); ctx.restore();
+}
+
 function draw() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const lit = sel >= 0, words = scale > 0.85 || lit;
-  // levels: a faint rule and a small label, the ground a little stronger
-  ctx.textBaseline = "middle"; ctx.font = `500 10px "Martian Mono", monospace`;
+  // level marks at the left edge only, quiet
+  ctx.textBaseline = "middle"; ctx.font = `500 10px "Martian Mono", monospace`; ctx.fillStyle = C.ink3;
   for (let l = 0; l < levels; l++) {
     const y = -l * GAP * scale + oy;
-    if (y < -20 || y > h + 20) continue;
-    ctx.strokeStyle = l === 0 ? "rgba(242,242,242,0.16)" : "rgba(242,242,242,0.04)";
-    ctx.setLineDash(l === 0 ? [] : [2, 6]);
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = C.ink3;
-    ctx.fillText(l === 0 ? "GROUND" : "L" + l, 0, y - 9);
+    if (y < 10 || y > h - 10) continue;
+    if (l === 0 || l % 2 === 0 || scale > 0.7) ctx.fillText(l === 0 ? "GROUND" : "L" + l, 0, y);
   }
-  // every link, a hairline
+  // the light
+  glowLayer(w, h);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(glow, 0, 0, glow.width * G, glow.height * G);
+  // links: the faintest hairlines
   ctx.lineWidth = 1;
-  ctx.strokeStyle = lit ? "rgba(242,242,242,0.025)" : words ? "rgba(242,242,242,0.07)" : "rgba(242,242,242,0.05)";
+  ctx.strokeStyle = lit ? "rgba(242,242,242,0.02)" : "rgba(242,242,242,0.045)";
   ctx.beginPath();
   for (let e = 0; e < pairs.length; e += 2) { const a = pairs[e], b = pairs[e + 1]; if (visible(a) && visible(b)) curve(a, b, e); }
   ctx.stroke();
-  // the live paths: rough coloured strokes with heads
+  // the live paths: dotted streaks of light rising to the concept, a pulse running up them once
   if (lit) {
     const reachLevel = level(sel) - (level(sel) + 1) * grow;
     for (const [mark, colour, isDown] of [[above, C.yellow, false], [below, C.cyan, true]]) {
-      ctx.save(); ctx.filter = "url(#stamp)"; ctx.strokeStyle = colour; ctx.fillStyle = colour; ctx.lineWidth = 1.6;
-      const heads = [];
-      ctx.beginPath();
+      const segs = [];
       for (let e = 0; e < pairs.length; e += 2) {
         const a = pairs[e], b = pairs[e + 1];
         const inside = isDown ? (a === sel || mark[a]) && mark[b] : (b === sel || mark[b]) && mark[a];
         if (!inside || !visible(a) || !visible(b)) continue;
-        if (isDown && level(b) < reachLevel) continue; // the one motion: the path runs down to the ground
-        heads.push(curve(a, b, e));
+        if (isDown && level(b) < reachLevel) continue;
+        segs.push([a, b, e]);
       }
-      ctx.stroke();
-      ctx.beginPath();
-      for (const [x, y, fx, fy] of heads) arrowhead(x, y - 6, fx, fy - 6, 5);
-      ctx.stroke();
+      ctx.save(); ctx.strokeStyle = colour; ctx.lineCap = "round";
+      ctx.globalAlpha = 0.22; ctx.lineWidth = 3.5; ctx.beginPath(); for (const [a, b, e] of segs) curve(a, b, e); ctx.stroke();
+      ctx.globalAlpha = 0.95; ctx.lineWidth = 1.2; ctx.setLineDash([1.5, 3.5]); ctx.beginPath(); for (const [a, b, e] of segs) curve(a, b, e); ctx.stroke();
       ctx.restore();
+      if (pulse < 1) for (const [a, b] of segs) {
+        const [xa, ya] = toScreen(a), [xb, yb] = toScreen(b), t = pulse;
+        ctx.fillStyle = "#fff"; ctx.globalAlpha = 0.9 * (1 - t * 0.6); ctx.fillRect(xb + (xa - xb) * t - 1, yb + (ya - yb) * t - 1, 2.5, 2.5); ctx.globalAlpha = 1;
+      }
     }
   }
-  // the concepts: words when near enough, specks when far
+  // words: white for what matters, grey for the rest; colour only for meaning
   const placed = [], todo = [];
   for (let i = 0; i < n; i++) {
     if (!visible(i)) continue;
     const [x, y] = toScreen(i);
     if (x < -120 || x > w + 120 || y < -30 || y > h + 30) continue;
-    let rank = 3, colour = C.ink3;
+    let rank = 3, colour = hub(i) > 0.55 ? C.ink2 : C.ink3;
     if (lit) {
-      if (i === sel) { rank = 0; colour = C.bg; }
+      if (i === sel) rank = 0;
       else if (below[i]) { rank = down[sel].includes(i) ? 1 : 2; colour = C.cyan; }
       else if (above[i]) { rank = up[sel].includes(i) ? 1 : 2; colour = C.yellow; }
-      else colour = "rgba(104,104,104,0.35)";
-    } else if (tab === "cycles") { colour = cyc(i) ? C.red : "rgba(104,104,104,0.35)"; rank = cyc(i) ? 1 : 3; }
-    else if (tab === "known") { colour = nodes[i].known ? C.green : "rgba(104,104,104,0.35)"; rank = nodes[i].known && scale > 0.6 ? 2 : 3; }
-    else if (nodes[i].known) colour = C.green;
-    if (i === hover && rank > 1) rank = 1;
+      else colour = "rgba(104,104,104,0.3)";
+    } else if (tab === "cycles") { colour = cyc(i) ? C.red : "rgba(104,104,104,0.3)"; rank = cyc(i) ? 1 : 3; }
+    else if (tab === "known") { colour = nodes[i].known ? C.green : "rgba(104,104,104,0.3)"; rank = nodes[i].known && scale > 0.6 ? 2 : 3; }
+    else if (hub(i) > 0.7) rank = 2;
+    if (i === hover && rank > 1) { rank = 1; colour = C.ink; }
     todo.push([rank, i, x, y, colour]);
   }
-  todo.sort((p, q) => p[0] - q[0]);
+  todo.sort((p, q) => p[0] - q[0] || hub(q[1]) - hub(p[1]));
   for (const [rank, i, x, y, colour] of todo) {
     const showWord = rank <= 1 || (words && (rank < 3 || scale > 1.25 || !lit));
-    if (!showWord) {
-      const focus = tab === "cycles" ? cyc(i) : tab === "known" ? nodes[i].known : true; // off-topic specks go grey
-      ctx.fillStyle = !focus ? C.ink3 : cyc(i) ? C.red : nodes[i].known ? C.green : srcOf(i)[1];
-      ctx.globalAlpha = lit || !focus ? 0.3 : 0.9;
-      if (cyc(i) && focus) { ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillStyle = C.bg; ctx.fillRect(x - 1, y - 1, 2, 2); } // a cycle: a hollow square
-      else ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
-      ctx.globalAlpha = 1;
-      continue;
-    }
+    if (!showWord) continue;
     const name = nodes[i].name.toLowerCase();
-    ctx.font = rank === 0 ? `500 13px "Martian Mono", monospace` : `${rank === 1 ? 500 : 400} ${rank <= 1 ? 12 : 11}px "IBM Plex Mono", monospace`;
-    const tw = ctx.measureText(rank === 0 ? name.toUpperCase() : name).width;
-    const box = [x - tw / 2 - 5, y - 9, x + tw / 2 + 5, y + 9];
-    if (rank > 0 && placed.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) {
-      ctx.fillStyle = colour; ctx.fillRect(x - 1, y - 1, 2, 2);
-      continue;
-    }
+    ctx.font = rank === 0 ? `500 13px "Martian Mono", monospace` : `${rank <= 1 ? 12 : 11}px "Fragment Mono", monospace`;
+    const label = rank === 0 ? name.toUpperCase() : name;
+    const tw = ctx.measureText(label).width;
+    const ly = rank === 0 ? y - 26 : y - 12;
+    const box = [x - tw / 2 - 6, ly - 9, x + tw / 2 + 6, ly + 9];
+    if (rank > 0 && placed.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
     placed.push(box);
+    ctx.textAlign = "center";
     if (rank === 0) {
-      stampedRect(box[0], box[1], box[2] - box[0], box[3] - box[1], cyc(i) ? C.red : C.ink);
-      ctx.fillStyle = C.bg; ctx.textAlign = "center"; ctx.fillText(name.toUpperCase(), x, y + 1); ctx.textAlign = "left";
-      continue;
+      const tape = cyc(i) ? C.red : C.ink;
+      ctx.fillStyle = tape; ctx.beginPath();
+      ctx.moveTo(box[0] + rnd(i) * 3, box[1]); ctx.lineTo(box[2] - rnd(i + 1) * 3, box[1]); ctx.lineTo(box[2] + 1, box[1] + 6); ctx.lineTo(box[2] - rnd(i + 2) * 3, box[1] + 11);
+      ctx.lineTo(box[2], box[3]); ctx.lineTo(box[0] + rnd(i + 3) * 3, box[3]); ctx.lineTo(box[0] - 1, box[1] + 12); ctx.lineTo(box[0] + rnd(i + 4) * 2, box[1] + 5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = C.bg; ctx.fillText(label, x, ly + 1);
+      ctx.strokeStyle = tape; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, box[3]); ctx.lineTo(x, y - 7); ctx.stroke();
+      sparkle(x, y, 9, "#fff");
+    } else {
+      ctx.fillStyle = colour; ctx.fillText(label, x, ly);
+      if (nodes[i].known && rank <= 2 && tab !== "known") { ctx.fillStyle = C.green; ctx.fillRect(x - 3, ly + 8, 6, 1.5); }
     }
-    ctx.fillStyle = C.bg; ctx.fillRect(box[0] + 3, box[1] + 3, box[2] - box[0] - 6, 12);
-    ctx.fillStyle = cyc(i) && rank < 3 && !lit ? C.red : colour;
-    ctx.textAlign = "center"; ctx.fillText(name, x, y + 1); ctx.textAlign = "left";
-    if (nodes[i].known && rank <= 2) { ctx.fillStyle = C.green; ctx.fillRect(box[0] + 4, box[3] - 2, 6, 2); }
+    ctx.textAlign = "left";
   }
 }
 
@@ -200,15 +260,31 @@ function prompt() {
   const what = sel >= 0 ? `${nodes[sel].name.toLowerCase()}: ${below.reduce((s, v) => s + v, 0)} beneath, ${above.reduce((s, v) => s + v, 0)} built on it.`
     : tab === "cycles" ? "concepts that rest on each other." : tab === "known" ? "what you have marked known." : `${n} concepts, from the ground up.`;
   p.replaceChildren(what, el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "click another, or esc to step back." : "click a concept to see what it rests on."));
+  const r = $("resultline");
+  if (sel >= 0) r.replaceChildren(el("b", {}, nodes[sel].name.toLowerCase()), ` · level ${level(sel)} · rests on ${down[sel].length} directly · `,
+    el("b", {}, String(below.reduce((s2, v) => s2 + v, 0))), " beneath it in all · ", el("b", {}, String(above.reduce((s2, v) => s2 + v, 0))), " built on it.");
+  else r.replaceChildren("brightest, what most is built on: ", el("b", {}, [...Array(n).keys()].sort((a, b) => up[b].length - up[a].length).slice(0, 3).map((k) => nodes[k].name.toLowerCase()).join(" · ")), ".");
 }
 
 // ---- the label column
 const row = (k) => el("li", {}, el("button", { style: `--k:${cyc(k) ? C.red : nodes[k].known ? C.green : srcOf(k)[1]}`, onclick: () => select(k) },
   nodes[k].name.toLowerCase(), el("small", {}, "L" + level(k))));
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function ditherBar(share, colour, seed) {
+  const cv = document.createElement("canvas"), H = 6, Wd = 90;
+  cv.width = Wd; cv.height = H;
+  const g = cv.getContext("2d"); g.fillStyle = colour;
+  const full = Math.round(Wd * share);
+  for (let x = 0; x < full; x++) for (let y = 0; y < H; y++) {
+    const t = x / Math.max(1, full), v = Math.min(1, 0.42 + 1.1 * Math.pow(t, 0.8)) + (rnd(seed + x * 13 + y * 7) - 0.5) * 0.3;
+    if (v * 16 > BAYER[(y % 4) * 4 + (x % 4)]) g.fillRect(x, y, 1, 1);
+  }
+  return cv;
+}
 function bars(items) {
   const top = Math.max(1, ...items.map((x) => x[1]));
-  return el("div", { class: "bars" }, ...items.flatMap(([label, c, colour]) => [
-    el("span", { class: "lab" }, label), el("div", { class: "track" }, el("div", { class: "fill", style: `width:${(100 * c) / top}%;--c:${colour}` })), el("span", { class: "n" }, String(c))]));
+  return el("div", { class: "bars" }, ...items.flatMap(([label, c, colour], j) => [
+    el("span", { class: "lab" }, label), el("div", { class: "track" }, ditherBar(c / top, colour, j * 101)), el("span", { class: "n" }, String(c))]));
 }
 function side() {
   const s = $("side");
@@ -259,10 +335,14 @@ function select(i, frame = true) {
   side(); prompt();
   if (i < 0) { draw(); return; }
   if (frame) { const ids = [...Array(n).keys()].filter((k) => k === i || below[k] || up[i].includes(k)); fit(ids); }
-  if (reduced) { grow = 1; draw(); return; }
+  if (reduced) { grow = 1; pulse = 1; draw(); return; }
   const start = performance.now();
-  const tick = (now) => { grow = Math.min(1, (now - start) / 650); draw(); if (grow < 1 && sel === i) requestAnimationFrame(tick); };
-  grow = 0; requestAnimationFrame(tick);
+  const tick = (now) => {
+    grow = Math.min(1, (now - start) / 650); pulse = Math.min(1, Math.max(0, (now - start - 500) / 900));
+    draw();
+    if (pulse < 1 && sel === i) requestAnimationFrame(tick);
+  };
+  grow = 0; pulse = 0; requestAnimationFrame(tick);
 }
 
 // ---- pointer

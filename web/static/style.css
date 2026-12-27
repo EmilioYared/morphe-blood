@@ -17,7 +17,7 @@
   --violet: #a597ff;
   --wordmark: "Anton", Impact, sans-serif;
   --head: "Martian Mono", ui-monospace, monospace;
-  --body: "IBM Plex Mono", ui-monospace, monospace;
+  --body: "Fragment Mono", ui-monospace, monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -49,12 +49,11 @@ h2.concept { font-size: 22px; letter-spacing: .05em; margin-top: 0; overflow-wra
 .back { background: none; border: 0; padding: 0; color: var(--ink3); cursor: pointer; margin-bottom: 28px; }
 .back:hover { color: var(--ink); }
 
-/* the stamped chip */
-.chip { position: relative; display: inline-block; padding: 0 6px; margin: 0 1px; line-height: 1.45; font: 500 12px/1.5 var(--head); font-stretch: 85%;
-  letter-spacing: .06em; text-transform: uppercase; color: #0a0a0a; isolation: isolate; white-space: nowrap; }
-.chip::before { content: ""; position: absolute; inset: -1px -2px; background: var(--c, var(--ink)); filter: url(#stamp); z-index: -1; }
+/* the chip: solid colour with torn ends (clip-path set per chip), no holes */
+.chip { display: inline-block; padding: 0 7px; margin: 0 1px; font: 500 12px/1.55 var(--head); font-stretch: 85%; letter-spacing: .06em;
+  text-transform: uppercase; color: #0a0a0a; background: var(--c, var(--ink)); white-space: nowrap; }
 .chip.cyan { --c: var(--cyan); } .chip.yellow { --c: var(--yellow); } .chip.green { --c: var(--green); } .chip.red { --c: var(--red); }
-.chip.pink { --c: var(--pink); } .chip.violet { --c: var(--violet); } .chip.orange { --c: var(--orange); } .chip.ghost { --c: #2a2a2a; color: var(--ink2); }
+.chip.pink { --c: var(--pink); } .chip.violet { --c: var(--violet); } .chip.orange { --c: var(--orange); } .chip.ghost { --c: #2c2c2c; color: var(--ink2); }
 
 /* rows of words */
 .rows { list-style: none; margin: 0; padding: 0; }
@@ -67,13 +66,13 @@ h2.concept { font-size: 22px; letter-spacing: .05em; margin-top: 0; overflow-wra
 .bars { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 14px; align-items: center; font-size: 12px; margin-top: 6px; }
 .bars > span:first-child, .bars .lab { color: var(--ink); }
 .bars .n { color: var(--ink2); text-align: right; font-variant-numeric: tabular-nums; }
-.track { height: 13px; background: repeating-linear-gradient(-45deg, rgba(242,242,242,.16) 0 1px, transparent 1px 5px); position: relative; min-width: 60px; }
-.fill { position: absolute; inset: 0 auto 0 0; background-color: var(--c, var(--ink));
-  -webkit-mask: radial-gradient(circle at 50% 50%, #000 52%, transparent 54%) 0 0/3px 3px, linear-gradient(#000 0 0);
-  -webkit-mask-composite: source-over; filter: url(#stamp); }
+.track { height: 12px; background: repeating-linear-gradient(-45deg, rgba(242,242,242,.16) 0 1px, transparent 1px 5px); position: relative; min-width: 60px; }
+.track canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: default; }
 
 /* the main column */
-.main { grid-area: main; display: grid; grid-template-rows: auto auto 1fr; min-height: 0; min-width: 0; padding: 40px 48px 0 8px; }
+.main { grid-area: main; display: grid; grid-template-rows: auto auto 1fr auto; min-height: 0; min-width: 0; padding: 40px 48px 0 8px; }
+.result-line { margin: 0 0 14px; color: var(--ink2); font-size: 13px; min-height: 1.75em; }
+.result-line b { color: var(--ink); font-weight: 400; }
 .top { display: flex; align-items: flex-end; gap: 24px; }
 .tabs { display: flex; gap: 26px; flex-wrap: wrap; }
 .tab { background: none; border: 0; padding: 0 0 7px; cursor: pointer; font: 500 13px var(--head); font-stretch: 80%; letter-spacing: .1em; text-transform: uppercase;

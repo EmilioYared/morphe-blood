@@ -161,3 +161,11 @@ chips for the words that matter, tabs with a brush-stroke underline, halftone ba
 line, faint grain and one glow, and the tree drawn like their dependency diagram: concepts as words, thin hand-drawn
 curves rising from what a concept rests on, the selected concept in a stamped chip, the live path in rough colour. Our
 palette, not their red: each colour still means one thing.
+
+**Third look: light, not markers (2026-12-27).** After saving their whole front page (`design-reference/`, kept out
+of git) and studying it closely: restraint (white and grey at rest, colour only where something is happening),
+graphics made of light (dithered halftone halos, four-point sparkles, dotted streaks with a travelling pulse), solid
+chips torn at the ends like tape (no holes), bars that dither into the dark over a hatched track, a worn but solid
+wordmark, Fragment Mono for the copy. The tree is a dithered starfield whose brightness is how much is built on a
+concept; selecting one tapes its name above a sparkle, raises its prerequisites as cyan streaks and what is built on it
+as yellow, and a line under the picture says what it shows.
