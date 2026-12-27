@@ -1,0 +1,397 @@
+namespace web
+
+// The library, a source and a unit, and your notes (2026-12-27), read from where MORPHE keeps them:
+//   library/<shelf>/<source>/{book.md, partition.json}        the converted source and its units
+//   packages/tutor/state/<source>/sittings/<unit>.json         the tutor's sittings ("ended" when finished)
+//   knowledge/mynotes/<source>/<unit>.md (and _source.md)      your own notes, written in the app with Alt+N
+//   knowledge/tree/tree.json, targets "<source>/<unit>"        what each unit rests on
+
+pub fn shelves() -> Vec<str> {
+    ["Courses", "Books", "Papers", "Playlists", "websites", "Custom"]
+}
+
+fn hexv(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else { 255 }
+}
+
+// %XX and + decoded (a source's name arrives inside an address).
+pub fn url_decode(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 37 && i + 2 < s.len() {
+            let h = hexv(s.byte(i + 1))
+            let l = hexv(s.byte(i + 2))
+            if h != 255 && l != 255 {
+                out.push(h * 16 + l)
+                i += 3
+                continue
+            }
+        }
+        out.push(if b == 43 { 32 } else { b })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.slice(0, out.len()))
+}
+
+// A source's name as a folder: no climbing out, nothing Windows refuses.
+pub fn safe_slug(s: str) -> bool {
+    if s.is_empty() || s.len() > 300 || s.contains("..") {
+        return false
+    }
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == 47 || b == 92 || b == 58 || b == 42 || b == 63 || b == 34 || b == 60 || b == 62 || b == 124 || b < 32 {
+            return false
+        }
+    }
+    true
+}
+
+// "_source" or a unit id such as "016-01".
+pub fn safe_unit(u: str) -> bool {
+    if u == "_source" {
+        return true
+    }
+    if u.len() != 6 || u.byte(3) != 45 {
+        return false
+    }
+    for k in [0u64, 1, 2, 4, 5] {
+        let b: u8 = u.byte(k)
+        if b < 48 || b > 57 {
+            return false
+        }
+    }
+    true
+}
+
+fn has_name(xs: Vec<str>, x: str) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    false
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    st is .Some(_)
+}
+
+fn names_in(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let got: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(path)
+    for e in got ?? [] {
+        out.push(e.name.clone())
+    }
+    out
+}
+
+pub struct Loc {
+    pub shelf: str
+    pub title: str
+    pub book: str
+    pub part: str
+}
+
+fn registered(slug: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let st = "${ROOT}/packages/tutor/state/${slug}"
+    for (file, kind) in [("document.json", "document"), ("codebase.json", "codebase"), ("playlist.json", "playlist")] {
+        if exists("${st}/${file}") {
+            let reg = read_json("${st}/${file}")
+            let title = str_of(reg, "title")
+            return .Some((kind.clone(), if title.is_empty() { slug.clone() } else { title }))
+        }
+    }
+    .None
+}
+
+// Where a source's book.md and partition.json are.
+fn locate(slug: str) -> Option<Loc> needs { std.sys.Fs } {
+    let st = "${ROOT}/packages/tutor/state/${slug}"
+    for shelf in shelves() {
+        let d = "${ROOT}/library/${shelf}/${slug}"
+        if exists("${d}/book.md") || exists("${d}/partition.json") {
+            let book = if exists("${d}/book.md") { "${d}/book.md" } else { "${st}/book.md" }
+            let part = if exists("${d}/partition.json") { "${d}/partition.json" } else { "${st}/partition.json" }
+            return .Some(Loc { shelf: shelf.clone(), title: slug.clone(), book: book, part: part })
+        }
+    }
+    if registered(slug) is .Some((kind, title)) {
+        return .Some(Loc { shelf: kind, title: title, book: "${st}/book.md", part: "${st}/partition.json" })
+    }
+    .None
+}
+
+fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let t: Option<str> = try std.sys.Fs.read_text(path)
+    let v: Option<std.json.Value> = if t is .Some(x) { try std.json.Value.parse(x) } else { .None }
+    v ?? std.json.Value.Null
+}
+
+fn num_of(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+}
+
+// The body units of a partition (role "body", or no role).
+fn body_units(part: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let us = get(part, "units")
+    for i in 0..us.len() {
+        if us.at_view(i) is .Some(u) {
+            let uo = u.to_owned()
+            let role = str_of(uo, "role")
+            if role.is_empty() || role == "body" {
+                out.push(uo)
+            }
+        }
+    }
+    out
+}
+
+// Per unit id: 1 started, 2 ended; and the latest sitting's time (ns).
+struct Sittings {
+    ids: Vec<str>
+    state: Vec<u64>
+    last: i64
+}
+
+fn sittings(slug: str) -> Sittings needs { std.sys.Fs } {
+    let dir = "${ROOT}/packages/tutor/state/${slug}/sittings"
+    let s = Sittings { ids: [], state: [], last: 0 }
+    for name in names_in(dir) {
+        if !name.ends_with(".json") || name.len() < 11 {
+            continue
+        }
+        let unit = name[0..6].clone()
+        if !safe_unit(unit) {
+            continue
+        }
+        let body: Option<str> = try std.sys.Fs.read_text("${dir}/${name}")
+        let ended = ended_in(body ?? "")
+        let st: Option<std.sys.Stat> = try std.sys.Fs.lstat("${dir}/${name}")
+        if st is .Some(x) {
+            if x.modified.ns > s.last {
+                s.last = x.modified.ns
+            }
+        }
+        let found = false
+        for k in 0..s.ids.len() {
+            if s.ids[k] == unit {
+                found = true
+                if ended {
+                    s.state[k] = 2
+                }
+            }
+        }
+        if !found {
+            s.ids.push(unit)
+            s.state.push(if ended { 2 } else { 1 })
+        }
+    }
+    s
+}
+
+// A sitting is ended when its "ended" is set (to a time, or true), not null or false.
+fn ended_in(body: str) -> bool {
+    let at = body.find("\"ended\":") ?? std.u64.MAX
+    if at == std.u64.MAX {
+        return false
+    }
+    let i = at + 8
+    while i < body.len() && (body.byte(i) == 32 || body.byte(i) == 10 || body.byte(i) == 13) {
+        i += 1
+    }
+    !(body[i..std.num.min(i + 5, body.len())].starts_with("null") || body[i..std.num.min(i + 5, body.len())].starts_with("false"))
+}
+
+fn sitting_of(s: Sittings, unit: str) -> u64 {
+    for k in 0..s.ids.len() {
+        if s.ids[k] == unit {
+            return s.state[k]
+        }
+    }
+    0
+}
+
+fn tree_targets() -> std.json.Value needs { std.sys.Fs } {
+    get(read_json("${ROOT}/knowledge/tree/tree.json"), "targets")
+}
+
+fn json_response(v: std.json.Value) -> http.Response {
+    http.Response.text(200, v.encode()).with_header("content-type", "application/json; charset=utf-8").with_header("cache-control", "no-store")
+}
+
+fn num(n: u64) -> std.json.Value {
+    std.json.Value.from_u64(n)
+}
+
+// Every source: where it stands in the four stages, and when it was last studied.
+pub fn library() -> http.Response needs { std.sys.Fs } {
+    let targets = tree_targets()
+    let target_keys = keys_of(targets)
+    let out: Vec<std.json.Value> = []
+    let slugs: Vec<str> = []
+    for shelf in shelves() {
+        for slug in names_in("${ROOT}/library/${shelf}") {
+            slugs.push(slug.clone())
+        }
+    }
+    for slug in names_in("${ROOT}/packages/tutor/state") {
+        if registered(slug) is .Some(_) && !has_name(slugs, slug) {
+            slugs.push(slug.clone())
+        }
+    }
+    {
+        for slug in slugs {
+            let .Some(loc) = locate(slug) else { continue }
+            let converted = exists(loc.book)
+            let part = read_json(loc.part)
+            if !converted && !part.is_object() {
+                continue
+            }
+            let shelf = loc.shelf.clone()
+            let units = body_units(part)
+            let words: u64 = 0
+            for u in units {
+                words += num_of(u, "words")
+            }
+            let s = sittings(slug)
+            let ended: u64 = 0
+            for st in s.state {
+                if st == 2 {
+                    ended += 1
+                }
+            }
+            let notes: u64 = 0
+            for f in names_in("${ROOT}/knowledge/mynotes/${slug}") {
+                if f.ends_with(".md") {
+                    notes += 1
+                }
+            }
+            let planned: u64 = 0
+            let prefix = "${slug}/"
+            for k in target_keys {
+                if k.starts_with(prefix) {
+                    planned += 1
+                }
+            }
+            out.push(object(["slug", "title", "shelf", "converted", "units", "words", "started", "ended", "notes", "planned", "last"], [
+                text(slug), text(loc.title), text(shelf), std.json.Value.Bool { value: converted }, num(units.len()), num(words), num(s.ids.len()), num(ended), num(notes), num(planned),
+                std.json.Value.from_i64(s.last / 1_000_000),
+            ]))
+        }
+    }
+    json_response(list(out))
+}
+
+// One source: its units in order, each with its sitting, its note, and what it rests on.
+pub fn source(raw: str) -> http.Response needs { std.sys.Fs } {
+    let slug = url_decode(raw)
+    if !safe_slug(slug) {
+        return http.Response.text(400, "no such source\n")
+    }
+    let .Some(loc) = locate(slug) else {
+        return http.Response.text(404, "no such source\n")
+    }
+    let part = read_json(loc.part)
+    let s = sittings(slug)
+    let targets = tree_targets()
+    let note_dir = "${ROOT}/knowledge/mynotes/${slug}"
+    let units: Vec<std.json.Value> = []
+    for u in body_units(part) {
+        let id = str_of(u, "id")
+        let t = get(targets, "${slug}/${id}")
+        let rests = if t.get_view("rests_on") is .Some(x) { x.to_owned() } else { get(t, "needs") }
+        let terms = get(t, "terms")
+        units.push(object(["id", "title", "chapter", "chapter_title", "words", "sitting", "note", "rests_on", "terms"], [
+            text(id), text(str_of(u, "title")), num(num_of(u, "chapter")), text(str_of(u, "chapter_title")), num(num_of(u, "words")),
+            num(sitting_of(s, id)), std.json.Value.Bool { value: exists("${note_dir}/${id}.md") },
+            if rests.is_array() { rests } else { list([]) }, if terms.is_array() { terms } else { list([]) },
+        ]))
+    }
+    let note: Option<str> = try std.sys.Fs.read_text("${note_dir}/_source.md")
+    json_response(object(["slug", "title", "shelf", "units", "note", "summary"], [text(slug), text(loc.title), text(loc.shelf), list(units), text(note ?? ""), get(part, "summary")]))
+}
+
+// One unit: its text (from book.md, by the partition's lines), your note, its sitting.
+pub fn unit(raw_slug: str, raw_unit: str) -> http.Response needs { std.sys.Fs } {
+    let slug = url_decode(raw_slug)
+    let id = url_decode(raw_unit)
+    if !safe_slug(slug) || !safe_unit(id) || id == "_source" {
+        return http.Response.text(400, "no such unit\n")
+    }
+    let .Some(loc) = locate(slug) else {
+        return http.Response.text(404, "no such source\n")
+    }
+    let part = read_json(loc.part)
+    let found = std.json.Value.Null
+    for u in body_units(part) {
+        if str_of(u, "id") == id {
+            found = u.clone()
+        }
+    }
+    if !found.is_object() {
+        return http.Response.text(404, "no such unit\n")
+    }
+    let book: Option<str> = try std.sys.Fs.read_text(loc.book)
+    let keep: Vec<str> = []
+    if book is .Some(b) {
+        let lines: Vec<str> = []
+        for l in b.lines() {
+            lines.push(l.trim_end().clone())
+        }
+        let from = num_of(found, "start_line")
+        let to = num_of(found, "end_line")
+        for k in from..std.num.min(to + 1, lines.len()) {
+            if !lines[k].trim_start().starts_with("<!-- ke:") {
+                keep.push(lines[k].clone())
+            }
+        }
+    }
+    let note: Option<str> = try std.sys.Fs.read_text("${ROOT}/knowledge/mynotes/${slug}/${id}.md")
+    let sv = read_json("${ROOT}/packages/tutor/state/${slug}/sittings/${id}.json")
+    let sitting = if sv.is_object() {
+        object(["started", "ended", "model", "turns"], [get(sv, "started"), get(sv, "ended"), get(sv, "model"), num(get(sv, "turns").len())])
+    } else { std.json.Value.Null }
+    json_response(object(["slug", "id", "title", "chapter_title", "words", "text", "note", "sitting"], [
+        text(slug), text(id), text(str_of(found, "title")), text(str_of(found, "chapter_title")), num(num_of(found, "words")),
+        text(std.text.join(keep, "\n").trim().clone()), text(note ?? ""), sitting,
+    ]))
+}
+
+// Your note for a unit (or the whole source): {"slug", "unit", "text"}; written beside, then moved into place.
+pub fn save_note(req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(std.text.from_utf8_lossy(req.body_bytes()))
+    let .Some(v) = parsed else {
+        return http.Response.text(400, "{\"error\": \"not JSON\"}")
+    }
+    let slug = str_of(v, "slug")
+    let u = if str_of(v, "unit").is_empty() { "_source" } else { str_of(v, "unit") }
+    let body = str_of(v, "text")
+    if !safe_slug(slug) || !safe_unit(u) || body.len() > 2_000_000 || locate(slug) is .None {
+        return http.Response.text(400, "{\"error\": \"cannot save that\"}")
+    }
+    let dir = "${ROOT}/knowledge/mynotes/${slug}"
+    let made: Option<()> = try std.sys.Fs.make_dir_all(dir)
+    let tmp = "${dir}/${u}.md.blood.tmp"
+    let wrote: Option<()> = if made is .Some(_) { try std.sys.write_text(tmp, body) } else { .None }
+    let moved: Option<()> = if wrote is .Some(_) { try std.sys.Fs.rename(tmp, "${dir}/${u}.md") } else { .None }
+    if moved is .None {
+        return http.Response.text(500, "{\"error\": \"not saved\"}")
+    }
+    json_response(object(["ok"], [std.json.Value.Bool { value: true }]))
+}
+
+test "a sitting counts as ended only when ended is set" {
+    assert ended_in(r#"{"unit": "001-01", "ended": "2026-12-24T23:00:00Z"}"#)
+    assert !ended_in(r#"{"unit": "001-01", "ended": null}"#) && !ended_in(r#"{"unit": "001-01"}"#) && ended_in(r#"{"ended":true}"#)
+}
+
+test "names from an address are decoded and checked" {
+    assert url_decode("codexion-the-complete-explanation%20-%20The%20big%20picture") == "codexion-the-complete-explanation - The big picture"
+    assert safe_slug("Concepts - Algorithms") && !safe_slug("../x") && !safe_slug("a/b") && !safe_slug("")
+    assert safe_unit("016-01") && safe_unit("_source") && !safe_unit("16-01") && !safe_unit("../x.md")
+}

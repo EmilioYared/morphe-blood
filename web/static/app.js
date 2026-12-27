@@ -274,6 +274,14 @@ function views() {
   }, label)));
 }
 function show() {
+  const scr = $("screen");
+  if (route.name !== "tree") {
+    scr.hidden = false; $("ground").hidden = true; $("page").hidden = true; canvas.style.visibility = "hidden"; $("hint").style.display = "none";
+    side(); prompt(); renderScreen();
+    return;
+  }
+  scr.hidden = true;
+  side();
   const g = $("ground");
   g.hidden = view !== "ground";
   $("page").hidden = view !== "page";
@@ -324,7 +332,7 @@ function tabs() {
   }, label, el("span", { class: "count" }, String(count)))));
   $("timing").textContent = `layout ${layoutMs.toFixed(1)} ms · wasm`;
 }
-function prompt() {
+function treePrompt() {
   const p = $("promptline");
   const what = sel >= 0 ? `${nodes[sel].name.toLowerCase()}: ${below.reduce((s, v) => s + v, 0)} beneath, ${above.reduce((s, v) => s + v, 0)} built on it.`
     : tab === "cycles" ? "concepts that rest on each other." : tab === "known" ? "what you have marked known." : `${n} concepts, from the ground up.`;
@@ -361,7 +369,7 @@ function bars(items) {
   return el("div", { class: "bars" }, ...items.flatMap(([label, c, colour], j) => [
     el("span", { class: "lab" }, label), el("div", { class: "track" }, ditherBar(c / top, colour, j * 101)), el("span", { class: "n" }, String(c))]));
 }
-function side() {
+function treeSide() {
   const s = $("side");
   s.replaceChildren();
   if (sel < 0) {
@@ -672,7 +680,7 @@ async function page() {
   const bySrc = new Map();
   for (const u of info.units) { const s = u.key.split("/")[0]; if (!bySrc.has(s)) bySrc.set(s, []); bySrc.get(s).push(u); }
   const used = el("div", {}, ...[...bySrc].map(([s, us]) => el("div", { class: "used" }, chip(short(s), (SRC[(srcIx.get(s) ?? 2) % SRC.length] || SRC[2])[0]),
-    el("ul", { class: "rows" }, ...us.map((u) => el("li", {}, el("span", { class: "urow" }, u.title.toLowerCase() || u.key, el("small", {}, u.key.split("/")[1] || ""))))))));
+    el("ul", { class: "rows" }, ...us.map((u) => el("li", {}, el("button", { class: "urow", onclick: () => go({ name: "unit", slug: s, unit: u.key.split("/")[1] || "" }) }, u.title.toLowerCase() || u.key, el("small", {}, u.key.split("/")[1] || ""))))))));
   const facetRows = el("ol", { class: "facets" }, ...info.facets.map((f, k) => el("li", { class: k === facetOn ? "on" : "", onclick: () => { facetOn = facetOn === k ? -1 : k; drawPlate(plate, i, info); [...facetRows.children].forEach((li, j) => li.className = j === facetOn ? "on" : ""); } },
     el("b", {}, String(k + 1).padStart(2, "0") + "  " + f.name.toLowerCase()), f.definition ? el("span", {}, f.definition) : null)));
   g.replaceChildren(
@@ -697,5 +705,246 @@ async function page() {
 }
 
 addEventListener("resize", () => { resize(); if (view === "page") page(); });
+
+// ---- the rest of the app: home (the library), a source, a unit with your notes. The tree keeps its own views.
+// Addresses: #/ home, #/source/<name>, #/unit/<name>/<unit>, #/tree, #/concept/<id>.
+let route = { name: "home" };
+const STAGES = [["convert", "readable text", C.cyan], ["prepare", "cut into units", C.orange], ["tutor", "taught, unit by unit", C.yellow], ["notes", "what you wrote", C.green]];
+let libCache = null;
+const srcCache = new Map();
+const enc = encodeURIComponent;
+const getJSON = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error((await r.text()).trim() || "status " + r.status); return r.json(); };
+const ago = (ms) => { if (!ms) return "never"; const d = Math.floor((Date.now() - ms) / 86_400_000); return d <= 0 ? "today" : d === 1 ? "yesterday" : d < 30 ? `${d} days ago` : `${Math.floor(d / 30)} months ago`; };
+const kwords = (w) => w >= 1000 ? (w / 1000).toFixed(w >= 10000 ? 0 : 1) + "k words" : w + " words";
+const titleOf = (s) => (s.title || s.slug).replace(/-the-complete-explanation/, "").replace(/-/g, " ").toLowerCase();
+const stageReached = (s) => [s.converted, s.units > 0, s.ended > 0, s.notes > 0];
+
+function go(r) {
+  const h = r.name === "home" ? "#/" : r.name === "source" ? `#/source/${enc(r.slug)}` : r.name === "unit" ? `#/unit/${enc(r.slug)}/${r.unit}` : r.name === "concept" ? `#/concept/${r.id}` : "#/tree";
+  if (location.hash !== h) location.hash = h; else applyRoute();
+}
+function parseRoute() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  if (parts[0] === "source" && parts[1]) return { name: "source", slug: parts[1] };
+  if (parts[0] === "unit" && parts[1] && parts[2]) return { name: "unit", slug: parts[1], unit: parts[2] };
+  if (parts[0] === "tree") return { name: "tree" };
+  if (parts[0] === "concept" && at.has(parts[1])) return { name: "concept", id: parts[1] };
+  return { name: "home" };
+}
+function applyRoute() {
+  route = parseRoute();
+  if (route.name === "concept") { route = { name: "tree" }; const k = at.get(parseRoute().id); view = "page"; select(k, false); }
+  nav(); show();
+}
+function nav() {
+  const here = route.name === "tree" ? "tree" : "home";
+  $("nav").replaceChildren(...[["home", "home"], ["tree", "tree"]].map(([key, label]) => el("button", {
+    class: "tab", role: "tab", "aria-selected": String(here === key), onclick: () => go({ name: key }),
+  }, label)));
+  const treeOn = route.name === "tree";
+  for (const id of ["views", "tabs"]) $(id).hidden = !treeOn;
+  for (const sep of document.querySelectorAll(".tabsep")) sep.hidden = !treeOn;
+}
+
+// The side column and the prompt line follow the screen.
+function side() { if (route.name === "tree") treeSide(); else if (route.name === "home") homeSide(); else if (route.name === "source") sourceSide(); else if (route.name === "unit") unitSide(); }
+function prompt() {
+  if (route.name === "tree") return treePrompt();
+  const p = $("promptline"), r = $("resultline");
+  const say = (a, b) => p.replaceChildren(a, el("span", { class: "tri" }, "▶"), el("b", {}, b));
+  if (route.name === "home") { say("every source, where it stands.", "pick one up, or open the tree."); r.replaceChildren(); }
+  if (route.name === "source") say("the source, unit by unit. the band above is the whole of it.", "click a slice or a unit to read it.");
+  if (route.name === "unit") say("the unit's text, and your notes beside it.", "write as you read; ctrl+s keeps it.");
+}
+
+// ---- home
+function homeSide() {
+  const s = $("side"); s.replaceChildren();
+  const L = libCache || [];
+  const units = L.reduce((a, x) => a + x.units, 0), taught = L.reduce((a, x) => a + x.ended, 0), notes = L.reduce((a, x) => a + x.notes, 0);
+  s.append(el("h1", { class: "wordmark" }, "morphe", el("i", {}, ".")));
+  s.append(el("p", { class: "lede" }, chip(L.length + " sources", "cyan"), " turned into ", chip(units + " units", "orange"), ". ", chip(taught + " taught", "yellow"), ", ", chip(notes + " notes", "green"), " kept."));
+  s.append(el("p", { class: "copy" }, "each source goes through four stages: made readable, cut into units, taught unit by unit, and kept as your notes. every concept it rests on sits on one tree."));
+  s.append(el("a", { class: "go", href: "#/tree" }, "the prerequisite tree, " + n + " concepts ↗"));
+  s.append(el("h2", {}, "shelves"));
+  const shelves = [...new Set(L.map((x) => x.shelf))];
+  s.append(bars(shelves.map((sh, j) => [sh.toLowerCase(), L.filter((x) => x.shelf === sh).length, [C.cyan, C.orange, C.yellow, C.green, C.violet, C.pink][j % 6]])));
+}
+async function home(g) {
+  g.replaceChildren(el("p", { class: "copy" }, "reading the library…"));
+  try { libCache = await getJSON("/api/library"); } catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read the library: " + e.message)); return; }
+  if (route.name !== "home") return;
+  homeSide();
+  const L = libCache, total = L.length;
+  const sec = (title, note, ...body) => el("section", { class: "psec" }, el("div", { class: "plab" }, el("h3", {}, title), note ? el("p", {}, note) : null), el("div", { class: "pbody wide" }, ...body));
+  // where every source stands: four rows, like a benchmark
+  const flow = el("div", { class: "flow" }, ...STAGES.map(([name, line, colour], i) => {
+    const c = L.filter((x) => stageReached(x)[i]).length;
+    return el("div", { class: "flow-row" }, el("span", { class: "flow-n" }, String(101 + i)), el("b", {}, name), el("span", { class: "flow-line" }, line),
+      el("div", { class: "track" }, ditherBar(c / Math.max(1, total), colour, i * 57)), el("span", { class: "flow-c" }, el("b", {}, String(c)), ` / ${total}`));
+  }));
+  // pick up where you left off: the sources studied lately
+  const recent = L.filter((x) => x.last).sort((a, b) => b.last - a.last).slice(0, 6);
+  const pick = el("ol", { class: "pick" }, ...recent.map((x) => el("li", {}, el("button", { onclick: () => go({ name: "source", slug: x.slug }) },
+    el("span", { class: "pick-t" }, titleOf(x)), el("span", { class: "pick-m" }, `${x.ended} of ${x.units} taught · ${ago(x.last)}`),
+    el("span", { class: "track" }, ditherBar(x.units ? x.ended / x.units : 0, C.yellow, x.units * 7)), el("span", { class: "pick-go" }, "▸ continue")))));
+  // the library, shelf by shelf, each source with its four stage marks
+  const shelves = [...new Set(L.map((x) => x.shelf))];
+  const lib = el("div", {}, ...shelves.map((sh) => el("div", { class: "shelf" }, el("h4", {}, sh.toLowerCase(), el("small", {}, String(L.filter((x) => x.shelf === sh).length))),
+    el("ul", { class: "srcs" }, ...L.filter((x) => x.shelf === sh).sort((a, b) => titleOf(a).localeCompare(titleOf(b))).map((x) => el("li", {}, el("button", { onclick: () => go({ name: "source", slug: x.slug }) },
+      el("span", { class: "marks", title: STAGES.map(([nm], i) => `${nm}: ${stageReached(x)[i] ? "yes" : "not yet"}`).join(" · ") }, ...stageReached(x).map((on, i) => el("i", { style: on ? `background:${STAGES[i][2]}` : "" }))),
+      el("span", { class: "srcs-t" }, titleOf(x)), el("small", {}, x.units ? `${x.units} units · ${kwords(x.words)}` : "not cut yet"))))))));
+  g.replaceChildren(
+    sec("where every source stands", `${total} sources`, flow),
+    recent.length ? sec("pick up", "where you left off", pick) : el("span"),
+    sec("the library", "every source, shelf by shelf", lib));
+  g.scrollTop = 0;
+}
+
+// ---- a source
+function sourceSide() {
+  const s = $("side"); s.replaceChildren();
+  const src = srcCache.get(route.slug), L = (libCache || []).find((x) => x.slug === route.slug);
+  s.append(el("button", { class: "back", onclick: () => go({ name: "home" }) }, "← home"));
+  s.append(el("h2", { class: "concept" }, src ? titleOf(src) : route.slug));
+  if (!src) return;
+  const ended = src.units.filter((u) => u.sitting === 2).length, started = src.units.filter((u) => u.sitting === 1).length;
+  s.append(el("p", { class: "lede" }, chip(src.shelf, "ghost"), " ", chip(src.units.length + " units", "orange"), " ", chip(ended + " taught", "yellow")));
+  const words = src.units.reduce((a, u) => a + u.words, 0);
+  s.append(el("p", { class: "copy" }, `${kwords(words)}. ${ended} units taught, ${started} with a sitting made but not finished, ${src.units.length - ended - started} untouched. ${src.units.filter((u) => u.rests_on.length).length} planned on the tree.`));
+  if (L && L.last) s.append(el("p", { class: "copy" }, "last studied " + ago(L.last) + "."));
+  s.append(el("h2", {}, "your notes on it"));
+  s.append(noteBox(src.slug, "_source", src.note, 6));
+}
+// A 5-pixel tile with one diagonal: untouched ground, as on the hatched tracks.
+function hatchPattern(p) {
+  const t = document.createElement("canvas"); t.width = 5; t.height = 5;
+  const g = t.getContext("2d"); g.fillStyle = "rgba(242,242,242,0.38)";
+  for (let k = 0; k < 5; k++) g.fillRect(4 - k, k, 1, 1);
+  return p.createPattern(t, "repeat");
+}
+function coreSample(cv, src) {
+  const w = cv.clientWidth, h = cv.clientHeight, p = cv.getContext("2d"), dp = devicePixelRatio || 1;
+  cv.width = w * dp; cv.height = h * dp; p.setTransform(dp, 0, 0, dp, 0, 0); p.clearRect(0, 0, w, h);
+  const total = src.units.reduce((a, u) => a + Math.max(u.words, 40), 0), top = 26, bh = h - top - 30;
+  let x = 0; const hits = [];
+  src.units.forEach((u, k) => {
+    const uw = (Math.max(u.words, 40) / total) * w, x0 = Math.round(x), x1 = Math.round(x + uw) - 1;
+    const colour = u.sitting === 2 ? C.green : u.sitting === 1 ? C.yellow : null;
+    if (colour) { // dithered: taught is dense, a sitting made is half
+      const dens = u.sitting === 2 ? 0.95 : 0.5;
+      p.fillStyle = colour;
+      for (let yy = 0; yy < bh; yy += 2) for (let xx = x0; xx < x1; xx += 2) if ((dens * 16) > BAYER[((yy >> 1) & 3) * 4 + ((xx >> 1) & 3)] + rnd(xx * 3 + yy * 11) * 2) p.fillRect(xx, top + yy, 2, 2);
+    } else { // untouched: a hatched slice
+      p.fillStyle = hatchPattern(p); p.fillRect(x0, top, x1 - x0, bh);
+    }
+    if (u.rests_on.length) { p.fillStyle = C.cyan; p.fillRect(x0, top - 5, Math.max(1, x1 - x0), 2); } // planned on the tree
+    if (u.note) { p.fillStyle = C.ink; p.beginPath(); p.arc((x0 + x1) / 2, top + bh + 7, 2, 0, 7); p.fill(); } // a note of yours
+    if (k === 0 || u.chapter !== src.units[k - 1].chapter) {
+      p.fillStyle = C.ink3; p.font = `500 10px "Martian Mono", monospace`; p.textBaseline = "middle"; p.fillText(String(u.chapter), x0 + 2, 9);
+      p.fillStyle = "rgba(242,242,242,0.35)"; p.fillRect(x0, 15, 1, top + bh - 15);
+    }
+    hits.push([x0, x1 + 1, k]);
+    x += uw;
+  });
+  return hits;
+}
+async function sourceScreen(g) {
+  g.replaceChildren(el("p", { class: "copy" }, "reading the source…"));
+  let src;
+  try { src = await getJSON("/api/source/" + enc(route.slug)); srcCache.set(route.slug, src); } catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read it: " + e.message)); return; }
+  if (!libCache) getJSON("/api/library").then((L) => { libCache = L; if (route.name === "source") sourceSide(); }).catch(() => {});
+  if (route.name !== "source" || route.slug !== src.slug) return;
+  sourceSide();
+  const cv = el("canvas", { class: "sample", "aria-label": "the source as a band: each unit a slice as long as its text" });
+  const legend = el("p", { class: "sample-key" }, el("i", { style: `background:${C.green}` }), "taught", el("i", { style: `background:${C.yellow}` }), "sitting made",
+    el("i", { class: "hatch" }), "untouched", el("i", { style: `background:${C.cyan};height:2px` }), "planned on the tree", el("i", { class: "dotk" }), "your note");
+  const chapters = [];
+  for (const u of src.units) { if (!chapters.length || chapters[chapters.length - 1].n !== u.chapter) chapters.push({ n: u.chapter, title: u.chapter_title, units: [] }); chapters[chapters.length - 1].units.push(u); }
+  const state = (u) => u.sitting === 2 ? chip("taught", "green") : u.sitting === 1 ? chip("sitting made", "yellow") : null;
+  const body = el("div", {}, ...chapters.map((c) => el("section", { class: "psec tight" }, el("div", { class: "plab" }, el("h3", {}, "chapter " + c.n), el("p", {}, (c.title || "").toLowerCase())),
+    el("div", { class: "pbody wide" }, el("ul", { class: "units" }, ...c.units.map((u) => el("li", {}, el("button", { onclick: () => go({ name: "unit", slug: src.slug, unit: u.id }) },
+      el("span", { class: "u-id" }, u.id), el("span", { class: "u-t" }, (u.title || "untitled").toLowerCase()), state(u), u.note ? el("span", { class: "u-note", title: "your note" }, "✎") : null,
+      u.rests_on.length ? el("span", { class: "u-rest" }, "rests on " + u.rests_on.length) : null, el("small", {}, kwords(u.words))))))))));
+  g.replaceChildren(el("div", { class: "samplebox" }, cv, legend), body);
+  let hits = [];
+  requestAnimationFrame(() => { hits = coreSample(cv, src); });
+  const at2 = (e) => { const r = cv.getBoundingClientRect(), mx = e.clientX - r.left; return hits.find(([a, b]) => mx >= a && mx < b); };
+  cv.addEventListener("mousemove", (e) => {
+    const hit = at2(e); cv.style.cursor = hit ? "pointer" : "default";
+    if (hit) { const u = src.units[hit[2]]; $("resultline").replaceChildren(el("b", {}, u.id + "  " + (u.title || "").toLowerCase()), ` · ${kwords(u.words)} · ${u.sitting === 2 ? "taught" : u.sitting === 1 ? "sitting made" : "untouched"}${u.rests_on.length ? " · rests on " + u.rests_on.length : ""}`); }
+  });
+  cv.addEventListener("click", (e) => { const hit = at2(e); if (hit) go({ name: "unit", slug: src.slug, unit: src.units[hit[2]].id }); });
+  g.scrollTop = 0;
+}
+
+// ---- a unit, and your notes
+function noteBox(slug, unit, textNow, rows = 18) {
+  const ta = el("textarea", { class: "note", rows: String(rows), spellcheck: "true", placeholder: unit === "_source" ? "what this source is about, for you…" : "what you take from this unit, in your words…" });
+  ta.value = textNow || "";
+  const st = el("span", { class: "note-st" }, textNow ? "kept" : "empty");
+  let saved = ta.value;
+  const save = async () => {
+    if (ta.value === saved) return;
+    st.textContent = "keeping…";
+    try {
+      const r = await fetch("/api/note", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug, unit, text: ta.value }) });
+      const got = await r.json().catch(() => ({}));
+      if (!r.ok || got.error) throw new Error(got.error || "status " + r.status);
+      saved = ta.value; st.textContent = "kept";
+      const src = srcCache.get(slug); if (src) { if (unit === "_source") src.note = saved; else { const u = src.units.find((x) => x.id === unit); if (u) u.note = Boolean(saved.trim()); } }
+    } catch (e) { st.textContent = "not kept: " + e.message; st.style.color = C.red; }
+  };
+  ta.addEventListener("input", () => { st.textContent = ta.value === saved ? "kept" : "not kept yet"; st.style.color = ""; });
+  ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); } });
+  ta.addEventListener("blur", save);
+  return el("div", { class: "notebox" }, ta, el("div", { class: "note-bar" }, st, el("button", { class: "act", onclick: save }, "▸ keep it")));
+}
+function unitSide(info) {
+  const s = $("side"); s.replaceChildren();
+  const src = srcCache.get(route.slug), u = src && src.units.find((x) => x.id === route.unit);
+  s.append(el("button", { class: "back", onclick: () => go({ name: "source", slug: route.slug }) }, "← " + (src ? titleOf(src) : route.slug)));
+  s.append(el("h2", { class: "concept" }, ((info && info.title) || (u && u.title) || route.unit)));
+  const tags = el("p", { class: "lede" }, chip(route.unit, "ghost"));
+  if (info) tags.append(" ", chip(kwords(info.words), "ghost"));
+  if (u && u.sitting === 2) tags.append(" ", chip("taught", "green")); else if (u && u.sitting === 1) tags.append(" ", chip("sitting made", "yellow"));
+  s.append(tags);
+  if (info && info.chapter_title) s.append(el("p", { class: "copy" }, "in " + info.chapter_title.toLowerCase() + "."));
+  if (info && info.sitting) s.append(el("p", { class: "copy" }, `a sitting with ${info.sitting.model || "the tutor"}, ${info.sitting.turns} turn${info.sitting.turns === 1 ? "" : "s"}${info.sitting.ended ? ", finished" : ", not finished"}.`));
+  if (u && u.rests_on.length) {
+    s.append(el("h2", {}, `built on · ${u.rests_on.length}`));
+    s.append(el("ul", { class: "rows" }, ...u.rests_on.filter((id) => at.has(id)).map((id) => { const k = at.get(id); return el("li", {}, el("button", { style: `--k:${nodes[k].known ? C.green : C.cyan}`, onclick: () => go({ name: "concept", id }) }, nodes[k].name.toLowerCase(), el("small", {}, nodes[k].known ? "known" : "L" + level(k)))); })));
+  }
+  if (u && u.terms.length) { s.append(el("h2", {}, "terms")); s.append(el("p", { class: "copy" }, u.terms.map((t) => t.toLowerCase()).join(" · "))); }
+}
+async function unitScreen(g) {
+  g.replaceChildren(el("p", { class: "copy" }, "reading the unit…"));
+  let info;
+  try {
+    if (!srcCache.has(route.slug)) srcCache.set(route.slug, await getJSON("/api/source/" + enc(route.slug)));
+    info = await getJSON(`/api/unit/${enc(route.slug)}/${route.unit}`);
+  } catch (e) { g.replaceChildren(el("p", { class: "copy" }, "could not read it: " + e.message)); return; }
+  if (route.name !== "unit" || route.unit !== info.id) return;
+  unitSide(info);
+  const src = srcCache.get(route.slug), k = src.units.findIndex((x) => x.id === info.id);
+  const prev = src.units[k - 1], next = src.units[k + 1];
+  const text = el("div", { class: "lesson" }); text.innerHTML = info.text ? markdown(info.text) : "<p>this unit has no text.</p>";
+  const stepper = el("p", { class: "stepper" },
+    prev ? el("button", { class: "act", onclick: () => go({ name: "unit", slug: route.slug, unit: prev.id }) }, "← " + prev.id + "  " + (prev.title || "").toLowerCase()) : el("span"),
+    next ? el("button", { class: "act", onclick: () => go({ name: "unit", slug: route.slug, unit: next.id }) }, next.id + "  " + (next.title || "").toLowerCase() + " →") : el("span"));
+  g.replaceChildren(el("div", { class: "reader" }, el("article", {}, text, stepper), el("aside", { class: "notes" }, el("h3", {}, "your notes"), el("p", {}, "the same notes as alt+n in the app."), noteBox(route.slug, info.id, info.note))));
+  $("resultline").replaceChildren(el("b", {}, info.id + "  " + info.title.toLowerCase()), ` · ${kwords(info.words)} · unit ${k + 1} of ${src.units.length}`);
+  g.scrollTop = 0;
+}
+
+function renderScreen() {
+  const g = $("screen");
+  if (route.name === "home") home(g); else if (route.name === "source") sourceScreen(g); else if (route.name === "unit") unitScreen(g);
+}
+addEventListener("hashchange", applyRoute);
+addEventListener("keydown", (e) => {
+  if (e.altKey && e.key.toLowerCase() === "n") { const ta = document.querySelector(".notes textarea, .side textarea"); if (ta) { e.preventDefault(); ta.focus(); } }
+});
+
 await document.fonts.ready;
-views(); tabs(); prompt(); side(); resize(); fit();
+views(); tabs(); resize(); fit(); applyRoute();

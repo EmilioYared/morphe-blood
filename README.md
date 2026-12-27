@@ -188,3 +188,15 @@ after their engraved moon, where each element means something: the concept as a 
 craters named by leader lines (click one: a crosshair, and its definition below); what it rests on along a ground line
 beneath; the most-used of what is built on it rising above (seven a side, "and N more"). Then editorial sections: the
 lesson in a reading column, the reference as a specimen card, the units that use it by source, the facets in words.
+
+**A big chunk of the app (2026-12-27).** The page became an app with addresses (`#/`, `#/source/<name>`,
+`#/unit/<name>/<unit>`, `#/tree`, `#/concept/<id>`) and four new Blood endpoints (`library.blood`): `/api/library`
+(every source on the shelves and every source registered in the tutor's state, such as Codexion, with where it stands
+in the four stages; 0.25 s for 43 sources, a sitting's "ended" read by a quick look rather than a parse), `/api/source`
+(units, each with its sitting, your note, and what it rests on), `/api/unit` (the unit's text from book.md, your note,
+its sitting), and `POST /api/note` (your notes, the same files as Alt+N in the app, written beside then moved into
+place). Screens: home (the four stages as benchmark rows, what to pick up, the library shelf by shelf with stage marks),
+a source (a core sample: every unit a slice as long as its text, green taught, yellow a sitting made, hatched
+untouched, a cyan line where it is planned on the tree, a dot for your note; then chapters and units), and a unit (the
+text in a reading column, your notes beside it with ctrl+s, what it is built on, previous and next). Rounds: 4 (a
+global slice of strings, a stored closure, a kept loop value). The note was tested on a real unit and removed after.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>morphe · tree</title>
+<title>morphe</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Martian+Mono:wdth,wght@75..100,300..700&family=Fragment+Mono:ital@0;1&display=swap" rel="stylesheet">
@@ -27,8 +27,10 @@
   <aside class="side" id="side"></aside>
   <main class="main">
     <nav class="top">
-      <div class="tabs views" id="views" role="tablist" aria-label="how to show it"></div>
+      <div class="tabs nav" id="nav" role="tablist" aria-label="where to go"></div>
       <span class="tabsep" aria-hidden="true"></span>
+      <div class="tabs views" id="views" role="tablist" aria-label="how to show it"></div>
+      <span class="tabsep second" aria-hidden="true"></span>
       <div class="tabs" id="tabs" role="tablist" aria-label="what to show"></div>
       <div class="links"><span id="timing"></span><span class="sep">|</span><a href="https://github.com/EmilioYared/morphe-blood" target="_blank" rel="noopener">source ↗</a></div>
     </nav>
@@ -38,6 +40,7 @@
       <div class="hint" id="hint"></div>
       <div class="ground" id="ground" hidden></div>
       <div class="ground page" id="page" hidden></div>
+      <div class="ground screen" id="screen" hidden></div>
     </div>
     <p class="result-line" id="resultline"></p>
   </main>
