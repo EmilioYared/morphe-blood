@@ -154,3 +154,10 @@ checked first time).
 
 Build: `blood build --release -o web.exe` in `web/`, and in `graph/`:
 `blood build graph --release --target wasm32-unknown-unknown --emit cdylib -o ../web/static/graph.wasm`.
+
+**The tree page, second look (2026-12-27).** Rebuilt after studying blood-lang.org's front page in the browser: an
+editorial label column at the left (UPPERCASE condensed heads, lowercase copy, one coloured link with ↗), ink-stamped
+chips for the words that matter, tabs with a brush-stroke underline, halftone bars over hatched tracks, a ▸ prompt
+line, faint grain and one glow, and the tree drawn like their dependency diagram: concepts as words, thin hand-drawn
+curves rising from what a concept rests on, the selected concept in a stamped chip, the live path in rough colour. Our
+palette, not their red: each colour still means one thing.
