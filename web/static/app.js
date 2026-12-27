@@ -62,6 +62,7 @@ const jit = (k) => { const s = Math.sin(k * 12.9898) * 43758.5453; return s - Ma
 let scale = 1, ox = 0, oy = 0, dpr = 1;
 let sel = -1, hover = -1, below = null, above = null, grow = 1;
 let tab = "all";
+let view = "tree"; // or "ground": ground up, as a reading order
 const TABS = [["all", "all", null, n], ...sources.map((s, j) => [s, short(s), SRC[j % SRC.length][1], nodes.filter((d) => d.src === s).length]),
   ["known", "known", C.green, knownCount], ["cycles", "cycles", C.red, cycles.length]];
 const visible = (i) => tab === "all" || tab === "cycles" || (tab === "known" ? nodes[i].known : nodes[i].src === tab);
@@ -264,10 +265,52 @@ function draw() {
 }
 
 // ---- the tabs and the prompt line
+function views() {
+  $("views").replaceChildren(...[["tree", "tree"], ["ground", "ground up"]].map(([key, label]) => el("button", {
+    class: "tab", role: "tab", "aria-selected": String(view === key), onclick: () => { view = key; views(); show(); },
+  }, label)));
+}
+function show() {
+  const g = $("ground");
+  g.hidden = view !== "ground";
+  canvas.style.visibility = view === "ground" ? "hidden" : "visible";
+  prompt();
+  if (view === "ground") groundUp(); else draw();
+}
+// Ground up: the concepts in a reading order, each after everything it rests on: by level, the ground first.
+// With a concept chosen, only the path to it: what it rests on, numbered, the concept itself at the end.
+function groundUp() {
+  const g = $("ground");
+  g.replaceChildren();
+  const path = sel >= 0;
+  const ids = [...Array(n).keys()].filter((i) => path ? below[i] : tab === "cycles" ? cyc(i) : visible(i));
+  const rows = Array.from({ length: levels }, () => []);
+  for (const i of ids) rows[level(i)].push(i);
+  for (const r of rows) r.sort((a, b) => L[4 * a + 1] - L[4 * b + 1]);
+  let step = 0;
+  rows.forEach((r, l) => {
+    if (!r.length) return;
+    const known = r.filter((i) => nodes[i].known).length;
+    const label = el("div", { class: "gu-label" }, el("h3", {}, l === 0 ? "ground" : "level " + l),
+      el("p", {}, `${r.length} · ${known} known`), el("div", { class: "track" }, ditherBar(known / r.length, C.green, l * 31)));
+    const words = el("div", { class: "gu-words" }, ...r.map((i) => {
+      step++;
+      const cls = [nodes[i].known ? "known" : "", cyc(i) ? "cycle" : "", hub(i) > 0.55 ? "hub" : ""].join(" ");
+      return el("button", { class: cls, title: nodes[i].def || "", onclick: () => select(i, false) },
+        path ? el("i", {}, String(step).padStart(2, "0")) : null, el("span", {}, nodes[i].name.toLowerCase()));
+    }));
+    g.append(el("section", { class: "gu-row" }, label, words));
+  });
+  if (path) g.append(el("section", { class: "gu-end" }, el("div", { class: "gu-label" }, el("h3", {}, "then"), el("p", {}, "level " + level(sel))),
+    el("div", {}, chip(nodes[sel].name, cyc(sel) ? "red" : "ghost"))));
+  if (!ids.length && !path) g.append(el("p", { class: "copy" }, "nothing here."));
+  if (!ids.length && path) g.prepend(el("p", { class: "copy" }, "it rests on nothing: it is on the ground."));
+  g.scrollTop = 0;
+}
 function tabs() {
   $("tabs").replaceChildren(...TABS.map(([key, label, colour, count]) => el("button", {
     class: "tab", role: "tab", "aria-selected": String(tab === key), style: colour ? `--k:${colour}` : "",
-    onclick: () => { tab = key; if (sel >= 0 && !visible(sel)) select(-1, false); tabs(); prompt(); side(); fit(); },
+    onclick: () => { tab = key; if (sel >= 0 && !visible(sel)) select(-1, false); tabs(); prompt(); side(); fit(); if (view === "ground") groundUp(); },
   }, label, el("span", { class: "count" }, String(count)))));
   $("timing").textContent = `layout ${layoutMs.toFixed(1)} ms · wasm`;
 }
@@ -275,7 +318,10 @@ function prompt() {
   const p = $("promptline");
   const what = sel >= 0 ? `${nodes[sel].name.toLowerCase()}: ${below.reduce((s, v) => s + v, 0)} beneath, ${above.reduce((s, v) => s + v, 0)} built on it.`
     : tab === "cycles" ? "concepts that rest on each other." : tab === "known" ? "what you have marked known." : `${n} concepts, from the ground up.`;
-  p.replaceChildren(what, el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "click another, or esc to step back." : "click a concept to see what it rests on."));
+  if (view === "ground") {
+    p.replaceChildren(sel >= 0 ? `the path to ${nodes[sel].name.toLowerCase()}, in the order to learn it.` : "ground up: each concept after everything it rests on.",
+      el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "read top to bottom. esc for everything." : "read top to bottom. click one for its path."));
+  } else p.replaceChildren(what, el("span", { class: "tri" }, "▶"), el("b", {}, sel >= 0 ? "click another, or esc to step back." : "click a concept to see what it rests on."));
   const r = $("resultline");
   if (sel >= 0) r.replaceChildren(el("b", {}, nodes[sel].name.toLowerCase()), ` · level ${level(sel)} · rests on ${down[sel].length} directly · `,
     el("b", {}, String(below.reduce((s2, v) => s2 + v, 0))), " beneath it in all · ", el("b", {}, String(above.reduce((s2, v) => s2 + v, 0))), " built on it.");
@@ -349,6 +395,7 @@ function select(i, frame = true) {
   sel = i;
   below = i >= 0 ? reach(i, true) : null; above = i >= 0 ? reach(i, false) : null;
   side(); prompt();
+  if (view === "ground") { groundUp(); return; }
   if (i < 0) { draw(); return; }
   if (frame) { const ids = [...Array(n).keys()].filter((k) => k === i || below[k] || up[i].includes(k)); fit(ids); }
   if (reduced) { grow = 1; pulse = 1; draw(); return; }
@@ -401,7 +448,7 @@ let picks = [], pick = 0;
 function suggest() {
   const q = cmd.value.trim().toLowerCase();
   picks = [];
-  if (q && !/^(fit|ground|clear)$/.test(q)) {
+  if (q && !/^(fit|ground|clear|up|ground up|list|tree)$/.test(q)) {
     const starts = [], has = [];
     nodes.forEach((d, i) => { const nm = d.name.toLowerCase(); if (nm.startsWith(q)) starts.push(i); else if (nm.includes(q) || d.facets.some((f) => f.toLowerCase().includes(q))) has.push(i); });
     picks = [...starts, ...has].slice(0, 8);
@@ -414,7 +461,9 @@ function suggest() {
 function choose(k) { cmd.value = ""; suggest(); if (!visible(k)) { tab = "all"; tabs(); } select(k); cmd.blur(); }
 function run(q) {
   const word = q.trim().toLowerCase();
-  if (word === "fit") fit();
+  if (word === "up" || word === "ground up" || word === "list") { view = "ground"; views(); show(); }
+  else if (word === "tree") { view = "tree"; views(); show(); }
+  else if (word === "fit") fit();
   else if (word === "ground") { oy = canvas.clientHeight - 50; draw(); }
   else if (word === "clear") { select(-1); fit(); }
   else if (picks.length) { choose(picks[pick]); return; }
@@ -438,4 +487,4 @@ addEventListener("keydown", (e) => {
 
 addEventListener("resize", resize);
 await document.fonts.ready;
-tabs(); prompt(); side(); resize(); fit();
+views(); tabs(); prompt(); side(); resize(); fit();

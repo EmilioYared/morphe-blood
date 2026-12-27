@@ -27,6 +27,8 @@
   <aside class="side" id="side"></aside>
   <main class="main">
     <nav class="top">
+      <div class="tabs views" id="views" role="tablist" aria-label="how to show it"></div>
+      <span class="tabsep" aria-hidden="true"></span>
       <div class="tabs" id="tabs" role="tablist" aria-label="what to show"></div>
       <div class="links"><span id="timing"></span><span class="sep">|</span><a href="https://github.com/EmilioYared/morphe-blood" target="_blank" rel="noopener">source ↗</a></div>
     </nav>
@@ -34,13 +36,14 @@
     <div class="stage">
       <canvas id="tree" aria-label="the prerequisite tree"></canvas>
       <div class="hint" id="hint"></div>
+      <div class="ground" id="ground" hidden></div>
     </div>
     <p class="result-line" id="resultline"></p>
   </main>
   <footer class="console">
     <ul class="suggest" id="suggest" role="listbox"></ul>
     <span class="caret">▸</span>
-    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="a concept, or: fit · ground · clear" aria-label="find a concept">
+    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="a concept, or: up · tree · fit · clear" aria-label="find a concept">
     <span class="keys"><kbd>/</kbd> find <kbd>esc</kbd> clear <kbd>drag</kbd> move <kbd>scroll</kbd> zoom</span>
   </footer>
 </div>
