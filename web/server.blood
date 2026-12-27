@@ -4,7 +4,7 @@ namespace web
 // MORPHE's prerequisite tree, read-only: /api/tree gives the page what it draws, compactly.
 
 pub const ROOT: str = "D:/personal_projects/KNOWLEDGE_WEB"
-pub const STATIC: str = "D:/personal_projects/KNOWLEDGE_WEB/blood/web/static"
+pub const STATIC: str = "D:/personal_projects/morphe-blood/web/static"
 pub const PORT: u16 = 3170
 
 fn get(v: std.json.Value, key: str) -> std.json.Value {
